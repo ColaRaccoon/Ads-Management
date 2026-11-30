@@ -19,7 +19,7 @@ const reporting = ['daily-sync/canonical-api-writer.service.js', 'daily-sync/met
   'daily-sync/cafe24-scheduled-chunk.js', 'daily-sync/meta-day-preload.js',
   'daily-sync/meta-sync-runner.service.js', 'daily-sync/meta-failure-diagnostic.js', 'daily-sync/meta-failure-evidence.js', 'domain/meta-spend-reconciliation.js', 'daily-sync/meta-mcp-residual-proof.js',
   'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',
-  'domain/meta-current-metadata.js', 'domain/meta-reporting-measurements.js',
+  'domain/meta-current-metadata.js', 'domain/meta-reporting-measurements.js', 'domain/meta-video-metrics.js',
   'metrics/meta-ad-metrics-read.service.js', 'metrics/meta-creative-lifetimes.js'];
 const google = ['daily-sync/google-ads.client.js', 'daily-sync/google-canonical-writer.service.js', 'domain/google-creative-metrics.js', 'app.module.js', 'google/google-access.js', 'google/google-mappings.service.js',
   'google/google-campaign-matcher.js', 'google/google-campaign-matcher.test.js',

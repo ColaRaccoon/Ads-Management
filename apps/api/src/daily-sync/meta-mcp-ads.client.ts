@@ -179,13 +179,13 @@ export class MetaMcpAdsClient extends MetaDayReader {
     // Bind immutable public metadata before any request can observe external mutation.
     this.catalog=JSON.parse(JSON.stringify(catalog)) as Json;
     this.reporting=JSON.parse(JSON.stringify(reporting)) as unknown;
-    validateMetaMcpCatalog(this.catalog,this.reporting,this.catalog.client_conversation_id as string,"REPORTING_V3");
+    validateMetaMcpCatalog(this.catalog,this.reporting,this.catalog.client_conversation_id as string,"REPORTING_V4");
   }
   async fetchDay(provided:MetaDayReadInput):Promise<MetaDaySnapshot> {
     const input=Object.freeze({...provided});assertMetaOperatingGate("MCP");
     if(input.settings.actionReportTime!==CONTEXT||input.settings.attributionWindows.length!==0||Object.keys(input.settings).some(k=>!["actionReportTime","attributionWindows"].includes(k)))fail("ATTRIBUTION_MISMATCH");
     const wire=await this.reader.fetchDay({accountId:input.accountId,day:input.day,accessToken:input.accessToken,deadlineAt:input.deadlineAt,
-      clientConversationId:this.catalog.client_conversation_id as string,catalog:this.catalog,reporting:this.reporting,allowUnverifiedIdentityCapture:true,profile:"REPORTING_V3"});
+      clientConversationId:this.catalog.client_conversation_id as string,catalog:this.catalog,reporting:this.reporting,allowUnverifiedIdentityCapture:true,profile:"REPORTING_V4"});
     try {
     assertMetaOperatingGate("MCP");selectMetaMcpDay(wire);
     const needsProof=metaMcpNeedsLinkProof(wire);

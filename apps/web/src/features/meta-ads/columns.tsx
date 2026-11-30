@@ -24,7 +24,6 @@ export const META_ADS_COLUMNS: SortableColumn[] = [
   { key: "cpa", header: "CPA (원)", render: (row) => money(row.totals.cpaKrw, "KRW") },
   { key: "ctr", header: "링크 CTR", render: (row) => formatPercent(row.totals.ctrLinkPct) },
   { key: "outboundClicks", header: "아웃바운드 클릭수", render: (row) => numberFmt(row.totals.outboundClicks) },
-  { key: "outboundCtrPct", header: "아웃바운드 CTR", render: (row) => formatPercent(row.totals.outboundCtrPct) },
   { key: "cpm", header: "CPM", render: (row) => money(row.totals.cpmUsd, "USD") },
   { key: "reach", header: "도달", render: (row) => numberFmt(row.totals.reach) },
   ...META_VIDEO_RATE_COLUMNS.map((column): SortableColumn => ({

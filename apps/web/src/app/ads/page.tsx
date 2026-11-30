@@ -13,6 +13,7 @@ import {
   type MetaAdsSortKey
 } from "@/lib/meta-ads-sort";
 import { buildMetaAdsXlsxWorkbook } from "@/lib/meta-ads-xlsx";
+import { META_WEIGHTED_VIDEO_DESCRIPTION } from "@/lib/meta-video-display";
 import { useRange } from "@/lib/use-range";
 import { MetaCollectionStatus } from "@/components/meta-collection-status";
 import { downloadXlsx } from "@/lib/xlsx";
@@ -76,6 +77,7 @@ export default function AdsPage() {
         <div>
           <h1>광고 소재 성과</h1>
           <p>CPA는 원화 · Meta ROAS는 구매전환금액 기준</p>
+          <p>{META_WEIGHTED_VIDEO_DESCRIPTION}</p>
         </div>
         <div className="toolbar">
           <select

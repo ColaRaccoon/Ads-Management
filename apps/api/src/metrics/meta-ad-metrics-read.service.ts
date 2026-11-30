@@ -192,7 +192,7 @@ export class MetaAdMetricsReadService {
           .sort(([left], [right]) => left.localeCompare(right))
           .map(([date, dateItems]) => {
             const dateRows = dateItems.map((item) => item.row);
-            const aggregate = aggregateAdDailyRows(this.periodCalculator, dateRows);
+            const aggregate = aggregateAdDailyRows(this.periodCalculator, dateRows, "creative");
             return {
               date,
               metricUnavailableReasons: aggregate.totals.metricUnavailableReasons,

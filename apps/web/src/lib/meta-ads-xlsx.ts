@@ -23,12 +23,11 @@ const META_ADS_EXPORT_COLUMNS: MetaAdsExportColumn[] = [
   { header: "CPA (원)", width: 14, style: "Krw", value: (row) => row.totals.cpaKrw },
   { header: "링크 CTR", width: 10, style: "Percent", value: (row) => percentToRatio(row.totals.ctrLinkPct) },
   { header: "아웃바운드 클릭수", width: 18, style: "Number", value: (row) => row.totals.outboundClicks ?? null },
-  { header: "아웃바운드 CTR", width: 18, style: "Percent", value: (row) => percentToRatio(row.totals.outboundCtrPct) },
   { header: "CPM", width: 14, style: "Usd", value: (row) => row.totals.cpmUsd },
   { header: "도달", width: 12, style: "Number", value: (row) => row.totals.reach },
   ...META_VIDEO_RATE_COLUMNS.map((column): MetaAdsExportColumn => ({
     header: column.label,
-    width: column.key === "videoPlay100RatePct" ? 14 : 13,
+    width: Math.max(14, column.label.length * 2),
     style: "Percent",
     value: (row) => percentToRatio(row.totals[column.key])
   })),

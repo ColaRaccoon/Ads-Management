@@ -37,7 +37,7 @@ test('55 API ads use bounded batch I/O while preserving normalized purchases, me
  assert(state.metaAdDailyMetric.every(r=>r.source==='API'&&r.connectionId===connectionId&&r.rawRow===null));
 }));
 
-for (const profile of ['REPORTING_V2', 'REPORTING_V3']) test(profile+' optional metrics survive batched canonical persistence and version replay with explicit nulls',()=>enabled(async()=>{
+for (const profile of ['REPORTING_V2', 'REPORTING_V3', 'REPORTING_V4']) test(profile+' optional metrics survive batched canonical persistence and version replay with explicit nulls',()=>enabled(async()=>{
  const {db,state}=memoryMetaDatabase(),service=writer(db),snapshot=metaBatchSnapshot({ads:2,positive:true});
  for(const [isAd,rows] of [[true,snapshot.ads],[false,snapshot.adsets]])for(const row of rows){
   const values=Object.fromEntries(metaReportingFields(isAd,profile).map(field=>[field,field==='shopClicks'||field==='outboundClicks'?null:field==='outboundCtrPct'?1.375:7]));
