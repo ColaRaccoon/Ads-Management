@@ -5,7 +5,7 @@ import { metaMcpFields, validateMetaMcpCatalog } from '../../../apps/api/src/dai
 import { META_REPORTING_FIELDS, metaReportingFields } from '../../../apps/api/src/domain/meta-reporting-measurements.ts';
 import { createMetaMcpPurchaseResidualProof } from '../../../apps/api/src/daily-sync/meta-mcp-purchase.ts';
 import { normalizeMetaMcpPurchaseSnapshot } from '../../../apps/api/src/daily-sync/meta-mcp-ads.client.ts';
-import { aggregateOutboundMetrics } from '../../../apps/api/src/metrics/meta-ad-metric-aggregates.ts';
+import { aggregateOutboundClicks } from '../../../apps/api/src/metrics/meta-ad-metric-aggregates.ts';
 import { validCurrentMetadata } from '../../../apps/api/src/domain/meta-current-metadata.ts';
 import { CanonicalApiWriterService } from '../../../apps/api/src/daily-sync/canonical-api-writer.service.ts';
 import { aggregateMetaVideoMetrics } from '../../../apps/api/src/domain/meta-video-metrics.ts';
@@ -130,7 +130,7 @@ test('catalog validation requires advertised integer fields at the correct level
   }
 });
 
-test('outbound reporting preserves the independent source fields, missing values and weighted CTR', () => {
+test('outbound click counts preserve legacy snapshots and missing values; new reports omit the CTR field', () => {
   const input = fixture('REPORTING_V3');
   function measured(count, rate, impressions) {
     const raw = input.wire.levels.ad[0];
@@ -143,10 +143,27 @@ test('outbound reporting preserves the independent source fields, missing values
   }
   const first = measured('3', '2.500000', 120);
   const second = measured('0', '0.000000', 80);
-  assert.deepEqual(aggregateOutboundMetrics([first]), { outboundClicks: 3, outboundCtrPct: 2.5 });
-  assert.deepEqual(aggregateOutboundMetrics([first, second]), { outboundClicks: 3, outboundCtrPct: 1.5 });
+  assert.equal(aggregateOutboundClicks([first, second]), 3);
   const missing = measured(null, null, 30);
   for (const incomplete of [missing, { ...first, currentMetadata: normalize(fixture()).ads[0].currentMetadata }])
-    assert.deepEqual(aggregateOutboundMetrics([incomplete, first]), { outboundClicks: null, outboundCtrPct: null });
-  assert.deepEqual(aggregateOutboundMetrics([{ ...second, impressions: 0n }]), { outboundClicks: 0, outboundCtrPct: null });
+    assert.equal(aggregateOutboundClicks([incomplete, first]), null);
+  for (const fields of Object.values(metaMcpFields('REPORTING_V4')))
+    assert.equal(fields.includes('outbound_clicks_ctr'), false);
+  const newAd = normalize(fixture('REPORTING_V4')).ads[0];
+  assert.equal(aggregateOutboundClicks([first, { source: 'API', currentMetadata: newAd.currentMetadata }]), 10);
+  assert.equal(Object.hasOwn(newAd.currentMetadata.sourceContext.reportingMeasurement.values, 'outboundCtrPct'), false);
+});
+
+test('creative quartiles weight ad/day reach and exclude undelivered rows, while preserving unknown delivered counts', () => {
+  const ad = normalize(fixture()).ads[0];
+  const first = { ...ad, source: 'API', impressions: 5006n, reach: 4361, videoPlay25Count: 183, videoPlay50Count: 98, videoPlay75Count: 61 };
+  const second = { ...first, impressions: 3623n, reach: 3246, videoPlay25Count: 147, videoPlay50Count: 89, videoPlay75Count: 58 };
+  const idle = { ...first, impressions: 0n, reach: 0, videoPlay25Count: null, videoPlay50Count: null, videoPlay75Count: null };
+  const combined = aggregateMetaVideoMetrics([first, second, idle], 'creative');
+  assert.equal(combined.reach, null);
+  assert.deepEqual([combined.videoPlay25RatePct, combined.videoPlay50RatePct, combined.videoPlay75RatePct],
+    [330, 187, 119].map(count => count / 7607 * 100));
+  assert.equal(aggregateMetaVideoMetrics([first, { ...second, videoPlay25Count: null }], 'creative').videoPlay25RatePct, null);
+  assert.equal(aggregateMetaVideoMetrics([{ ...first, videoPlay25Count: 0 }], 'creative').videoPlay25RatePct, 0);
+  assert.equal(aggregateMetaVideoMetrics([idle], 'creative').videoPlay25RatePct, null);
 });

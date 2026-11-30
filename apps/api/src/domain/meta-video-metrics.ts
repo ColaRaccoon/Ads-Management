@@ -30,10 +30,10 @@ export type MetaVideoPlayCountField = (typeof META_VIDEO_PLAY_COLUMNS)[number]["
 export type MetaVideoPlayRateField = (typeof META_VIDEO_PLAY_COLUMNS)[number]["rateField"];
 
 export type MetaVideoMetricRow = {
-  reach: number; source?: string;
+  reach: number; source?: string; impressions?: number | bigint;
 } & Record<MetaVideoPlayCountField, number | null>;
 
-export type MetaVideoMetricTotals = Omit<MetaVideoMetricRow, "reach"> & {
+export type MetaVideoMetricTotals = Record<MetaVideoPlayCountField, number | null> & {
   reach: number | null;
 } & Record<MetaVideoPlayRateField, number | null>;
 
@@ -41,7 +41,7 @@ export type MetaVideoMetricTotals = Omit<MetaVideoMetricRow, "reach"> & {
  * Ad/day reach is only valid for one row. A separate provider period query is
  * required for deduplicated reach across ads or dates, regardless of source.
  */
-export function aggregateMetaVideoMetrics(rows: readonly MetaVideoMetricRow[]): MetaVideoMetricTotals {
+export function aggregateMetaVideoMetrics(rows: readonly MetaVideoMetricRow[], scope: "standard" | "creative" = "standard"): MetaVideoMetricTotals {
   const reach = rows.length > 1
     ? null : rows.reduce((sum, row) => sum + row.reach, 0);
   const totals: MetaVideoMetricTotals = {
@@ -58,15 +58,22 @@ export function aggregateMetaVideoMetrics(rows: readonly MetaVideoMetricRow[]): 
     videoPlay100RatePct: null
   };
 
+  const summedReach = rows.reduce((sum, row) => sum + row.reach, 0);
   for (const column of META_VIDEO_PLAY_COLUMNS) {
-    const complete = rows.length > 0 && rows.every(
-      (row) => row[column.countField] !== null || row.source !== "API" && row.reach === 0
+    const weighted = scope === "creative" && ["videoPlay25Count", "videoPlay50Count", "videoPlay75Count"].includes(column.countField);
+    // A missing count on an ad/day with no impressions or reach contributes
+    // nothing. A delivered ad with a missing measurement still blocks the rate.
+    const contributingRows = weighted ? rows.filter(row => row[column.countField] !== null ||
+      row.reach !== 0 || Number(row.impressions) !== 0) : rows;
+    const complete = contributingRows.length > 0 && contributingRows.every(
+      (row) => row[column.countField] !== null || !weighted && row.source !== "API" && row.reach === 0
     );
     const count = complete
-      ? rows.reduce((sum, row) => sum + (row[column.countField] ?? 0), 0)
+      ? contributingRows.reduce((sum, row) => sum + (row[column.countField] ?? 0), 0)
       : null;
     totals[column.countField] = count;
-    totals[column.rateField] = count === null || reach === null || reach === 0 ? null : count / reach * 100;
+    const denominator = weighted ? summedReach : reach;
+    totals[column.rateField] = count === null || !denominator ? null : count / denominator * 100;
   }
 
   return totals;

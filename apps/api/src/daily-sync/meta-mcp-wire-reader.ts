@@ -44,7 +44,9 @@ const reportingFields = (profile: ReportingProfile) => Object.freeze(Object.from
 ) as Record<MetaMcpLevel, readonly string[]>);
 export const META_MCP_REPORTING_FIELDS = reportingFields("REPORTING_V2");
 const outboundReportingFields = reportingFields("REPORTING_V3");
+const clickReportingFields = reportingFields("REPORTING_V4");
 export function metaMcpFields(profile?: MetaMcpProfile) {
+  if (profile === "REPORTING_V4") return clickReportingFields;
   if (profile === "REPORTING_V3") return outboundReportingFields;
   return profile === "REPORTING_V2" ? META_MCP_REPORTING_FIELDS : profile === "PURCHASE_V1" ? META_MCP_PURCHASE_FIELDS : META_MCP_DAY_FIELDS;
 }

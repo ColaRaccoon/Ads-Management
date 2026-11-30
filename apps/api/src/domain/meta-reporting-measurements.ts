@@ -13,14 +13,15 @@ export const META_REPORTING_FIELDS = {
   outboundClicks: "outbound_clicks",
   outboundCtrPct: "outbound_clicks_ctr"
 } as const;
-export type ReportingProfile = "REPORTING_V2" | "REPORTING_V3";
+export type ReportingProfile = "REPORTING_V2" | "REPORTING_V3" | "REPORTING_V4";
 export function isReportingProfile(profile: unknown): profile is ReportingProfile {
-  return profile === "REPORTING_V2" || profile === "REPORTING_V3";
+  return profile === "REPORTING_V2" || profile === "REPORTING_V3" || profile === "REPORTING_V4";
 }
 export type MetaReportingField = keyof typeof META_REPORTING_FIELDS;
 export const META_REPORTING_PARENT_FIELDS = ["landingPageViews", "shopClicks"] as const;
 export function metaReportingFields(isAd: boolean, profile: ReportingProfile = "REPORTING_V2"): readonly MetaReportingField[] {
   const original = isAd ? Object.keys(ORIGINAL_FIELDS) as MetaReportingField[] : META_REPORTING_PARENT_FIELDS;
+  if (profile === "REPORTING_V4") return [...original, "outboundClicks"];
   return profile === "REPORTING_V3" ? [...original, "outboundClicks", "outboundCtrPct"] : original;
 }
 export type MetaReportingMeasurement = {

@@ -11,6 +11,7 @@ import { ProductReportBox } from "../../../apps/web/src/features/meta-daily-repo
 import { formatCpa, renderColumnValue } from "../../../apps/web/src/features/meta-daily-report/daily-report-value";
 import { aggregateProductRows, buildPreviousIndexes } from "../../../apps/web/src/features/meta-daily-report/report-model";
 import { META_DAILY_COLUMNS } from "../../../apps/web/src/lib/meta-daily-columns";
+import { normalizeMetaDailyReportSettings } from "../../../apps/web/src/lib/meta-daily-settings";
 import { sortMetaCreativeRows } from "../../../apps/web/src/lib/meta-ads-sort";
 import { buildMetaAdsXlsxInput } from "../../../apps/web/src/lib/meta-ads-xlsx";
 import { buildMetaDailyXlsxInput } from "../../../apps/web/src/lib/meta-daily-xlsx";
@@ -67,6 +68,17 @@ test("Excel matches screen currency and provider ROAS for detail, product and su
   assert.equal(aggregateProductRows([row, { ...row, totals: { ...row.totals, providerPurchaseContext: null } }]).providerPurchaseRoas, null);
 });
 
+test("retired outbound CTR is absent from screens, exports and restored column preferences", () => {
+  const columns = normalizeMetaDailyReportSettings({ visibleColumns: ["ctr", "outboundCtrPct", "outboundClicks"] }).visibleColumns;
+  assert.deepEqual(columns, ["ctr", "outboundClicks"]);
+  for (const source of [META_DAILY_COLUMNS, META_ADS_COLUMNS, buildMetaDailyXlsxInput(report), buildMetaAdsXlsxInput([row])]) {
+    const text = JSON.stringify(source);
+    assert.doesNotMatch(text, /outboundCtrPct|아웃바운드 CTR/);
+    assert.match(text, /링크 CTR/);
+    assert.match(text, /아웃바운드 클릭수/);
+  }
+});
+
 test("daily Excel excludes operational diagnostics without changing performance or layout", () => {
   const asset = { status: "ACTIVE", effectiveStatus: "CAMPAIGN_PAUSED", dailyBudgetRaw: "1400",
     lifetimeBudgetRaw: null, startTime: "2026-07-23T15:42:05+0900", endTime: null };
@@ -88,7 +100,7 @@ test("daily Excel excludes operational diagnostics without changing performance 
   assert.equal(detail[headers.indexOf("CPA (원)")].value, 13000);
   assert.equal(detail[headers.indexOf("Meta ROAS")].value, 2.5);
   assert.equal(detail[headers.indexOf("3초 재생률")].value, null);
-  assert.equal(detail[headers.indexOf("25% 재생률")].value, 0.25);
+  assert.equal(detail[headers.indexOf("25% 재생률 (도달 가중)")].value, 0.25);
   assert.doesNotMatch(JSON.stringify(exported), /미확정 지표|CAMPAIGN_PAUSED|일 예산 원문|현재 접근 가능한 자산/);
 });
 

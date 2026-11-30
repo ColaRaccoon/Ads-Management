@@ -10,7 +10,6 @@ export const META_DAILY_COLUMNS = [
   { key: "cpa", label: "CPA (원)" },
   { key: "ctr", label: "링크 CTR" },
   { key: "outboundClicks", label: "아웃바운드 클릭수" },
-  { key: "outboundCtrPct", label: "아웃바운드 CTR" },
   { key: "cpm", label: "CPM" },
   { key: "reach", label: "도달" },
   ...META_VIDEO_RATE_COLUMNS,

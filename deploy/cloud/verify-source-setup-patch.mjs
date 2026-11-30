@@ -51,7 +51,7 @@ if (profile === 'reporting') {
     'daily-sync/meta-failure-evidence.js', 'domain/meta-spend-reconciliation.js',
     'daily-sync/meta-mcp-residual-proof.js',
     'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',
-    'domain/meta-current-metadata.js', 'domain/meta-reporting-measurements.js',
+    'domain/meta-current-metadata.js', 'domain/meta-reporting-measurements.js', 'domain/meta-video-metrics.js',
     'metrics/meta-ad-metrics-read.service.js', 'metrics/meta-creative-lifetimes.js']) expected.add(name);
   // Google is an additive, reviewed feature in the reporting image. Keep each
   // generated module explicit: a new google/*.js file still requires review.

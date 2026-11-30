@@ -1,10 +1,13 @@
 import type { MetaVideoRateKey } from "@/types/meta";
 
+export const META_WEIGHTED_VIDEO_DESCRIPTION =
+  "25·50·75% 재생률은 구간별 재생 수 합계를 광고별 일일 도달 수 합계로 나눕니다. 같은 사람이 여러 광고나 날짜에 도달하면 각각 포함됩니다.";
+
 export const META_VIDEO_RATE_COLUMNS = [
   { key: "videoPlay3sRatePct", label: "3초 재생률" },
-  { key: "videoPlay25RatePct", label: "25% 재생률" },
-  { key: "videoPlay50RatePct", label: "50% 재생률" },
-  { key: "videoPlay75RatePct", label: "75% 재생률" },
+  { key: "videoPlay25RatePct", label: "25% 재생률 (도달 가중)" },
+  { key: "videoPlay50RatePct", label: "50% 재생률 (도달 가중)" },
+  { key: "videoPlay75RatePct", label: "75% 재생률 (도달 가중)" },
   { key: "videoPlay100RatePct", label: "100% 재생률" }
 ] as const satisfies readonly { key: MetaVideoRateKey; label: string }[];
 

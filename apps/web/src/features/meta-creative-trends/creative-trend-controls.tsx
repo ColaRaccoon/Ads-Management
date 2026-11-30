@@ -1,7 +1,7 @@
 "use client";
 
 import { Info } from "lucide-react";
-import { META_CREATIVE_TREND_METRICS, formatMetaDeliveryStatus } from "@/lib/meta-video-display";
+import { META_CREATIVE_TREND_METRICS, META_WEIGHTED_VIDEO_DESCRIPTION, formatMetaDeliveryStatus } from "@/lib/meta-video-display";
 import { creativeLabel, productLabel } from "@/lib/meta-creative-trends";
 import type {
   MetaCreativeTrendMetricKey,
@@ -149,7 +149,9 @@ export function CreativeTrendControls({
             <br />
             장바구니 전환율 = 장바구니 담기 ÷ 도달수 × 100
             <br />
-            재생률 = 해당 재생 구간 수 ÷ 도달수 × 100
+            {META_WEIGHTED_VIDEO_DESCRIPTION}
+            <br />
+            3초·100% 재생률 = 해당 재생 수 ÷ 도달수 × 100
             <br />
             단위가 다른 지표는 각각의 그래프로 표시됩니다.
           </span>

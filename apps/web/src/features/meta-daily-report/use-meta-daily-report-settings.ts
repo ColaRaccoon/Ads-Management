@@ -60,7 +60,7 @@ function readDailyReportSettings(): DailyReportSettings {
     const previous = v2 ? normalizeMetaDailyReportSettings(JSON.parse(v2))
       : migrateMetaDailyReportSettingsV1(JSON.parse(v1!));
     return normalizeMetaDailyReportSettings({ ...previous,
-      visibleColumns: [...previous.visibleColumns, "outboundClicks", "outboundCtrPct"] });
+      visibleColumns: [...previous.visibleColumns, "outboundClicks"] });
   } catch {
     return DEFAULT_META_DAILY_REPORT_SETTINGS;
   }

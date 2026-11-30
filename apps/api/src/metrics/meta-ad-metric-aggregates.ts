@@ -4,7 +4,7 @@ import { numberFrom } from "../common/date-range";
 import { formatDateOnly } from "../domain/date-number";
 import { MarginCalculator } from "../domain/margin-calculator";
 import { isPurchaseResult } from "../domain/meta-ad-daily-csv";
-import { aggregateMetaVideoMetrics } from "../domain/meta-video-metrics";
+import { aggregateMetaVideoMetrics, META_VIDEO_PLAY_COLUMNS, type MetaVideoMetricTotals } from "../domain/meta-video-metrics";
 import { PeriodMetricCalculator } from "../domain/period-metric-calculator";
 import { findEffectiveRuleForDate } from "../domain/effective-rule";
 import { AdDailyMetricRow, CreativeFinancialContext } from "./metric-types";
@@ -12,7 +12,7 @@ import {aggregateMetaProviderPurchases} from "./meta-provider-purchases";
 
 const marginCalculator = new MarginCalculator();
 
-export function aggregateAdDailyRows(calculator: PeriodMetricCalculator, rows: AdDailyMetricRow[]) {
+export function aggregateAdDailyRows(calculator: PeriodMetricCalculator, rows: AdDailyMetricRow[], scope: "standard" | "creative" = "standard") {
   const totals = calculator.calculate(
     rows.map((row) => ({
       metricDate: formatDateOnly(row.metricDate),
@@ -27,12 +27,12 @@ export function aggregateAdDailyRows(calculator: PeriodMetricCalculator, rows: A
       marginKrw: null
     }))
   );
-  const videoTotals = aggregateMetaVideoMetrics(rows);
+  const videoTotals = aggregateMetaVideoMetrics(rows, scope);
   return {
     totals: {
       ...totals,
       ...videoTotals,
-      ...conditionalTotals(rows, totals),
+      ...conditionalTotals(rows, totals, videoTotals),
       ...aggregateMetaProviderPurchases(rows),
       cpmUsd: divideOrNull(totals.spendUsd * 1000, totals.impressions)
     },
@@ -54,7 +54,7 @@ export function aggregateCreativeDailyRows(
     landingPageViews: row.landingPageViews ?? 0
   }));
   const totals = calculator.calculate(periodRows);
-  const videoTotals = aggregateMetaVideoMetrics(rows);
+  const videoTotals = aggregateMetaVideoMetrics(rows, "creative");
   const hasUnknownSpendKrw = periodRows.some((row) => row.spendUsd > 0 && row.spendKrw === null);
   const hasUnknownRevenueKrw = hasMixedMetaAttribution(rows) || rows.some((row) => adPurchaseCount(row) === null) || periodRows.some((row) => row.resultCount > 0 && row.revenueKrw === null);
   const hasUnknownMarginKrw = hasMixedMetaAttribution(rows) || periodRows.some((row) => row.marginKrw === null);
@@ -66,7 +66,7 @@ export function aggregateCreativeDailyRows(
     totals: {
       ...totals,
       ...videoTotals,
-      ...conditionalTotals(rows, totals),
+      ...conditionalTotals(rows, totals, videoTotals),
       ...aggregateMetaProviderPurchases(rows),
       spendKrw,
       revenueKrw,
@@ -201,20 +201,25 @@ export function summarizeParseStatus(values: Array<"PARSED" | "FALLBACK">) {
   return values.includes("FALLBACK") ? "FALLBACK" : "PARSED";
 }
 
-export function aggregateOutboundMetrics(rows: readonly Pick<AdDailyMetricRow, "source" | "currentMetadata" | "impressions">[]) {
-  const values = rows.map(row => row.source === "API" && validCurrentMetadata(row.currentMetadata)
-    ? row.currentMetadata.sourceContext?.reportingMeasurement?.values : undefined);
-  const outboundClicks = rows.length ? sumComplete(values.map(value => value?.outboundClicks)) : null;
-  const impressions = rows.reduce((sum, row) => sum + Number(row.impressions), 0);
-  const outboundCtrPct = impressions === 0 ? null : rows.length === 1 && values[0]?.outboundCtrPct != null
-    ? values[0].outboundCtrPct : divideOrNull(outboundClicks === null ? null : outboundClicks * 100, impressions);
-  return { outboundClicks, outboundCtrPct };
+export function aggregateOutboundClicks(rows: readonly Pick<AdDailyMetricRow, "source" | "currentMetadata">[]) {
+  const counts = rows.map(row => {
+    const report = row.source === "API" && validCurrentMetadata(row.currentMetadata)
+      ? row.currentMetadata.sourceContext?.reportingMeasurement : undefined;
+    return report?.values.outboundClicks;
+  });
+  return rows.length ? sumComplete(counts) : null;
 }
 
-function conditionalTotals(rows: AdDailyMetricRow[], totals: { cpaUsd: number | null; cpaKrw: number | null }) {
+function conditionalTotals(rows: AdDailyMetricRow[], totals: { cpaUsd: number | null; cpaKrw: number | null }, video: MetaVideoMetricTotals) {
   const mixed = hasMixedMetaAttribution(rows);
   const purchaseCount = mixed ? null : sumComplete(rows.map(adPurchaseCount));
   const metricUnavailableReasons = aggregateMetricReasons(rows);
+  const outboundClicks = aggregateOutboundClicks(rows);
+  if (outboundClicks !== null) delete metricUnavailableReasons.outboundClicks;
+  delete metricUnavailableReasons.outboundCtrPct;
+  for (const { countField } of META_VIDEO_PLAY_COLUMNS) {
+    if (video[countField] !== null) delete metricUnavailableReasons[countField];
+  }
   if (purchaseCount === null) metricUnavailableReasons.purchaseCount ??= "PARTIAL_METRIC";
   const landingPageViews = mixed ? null : sumComplete(rows.map((row) => row.landingPageViews));
   const shopClicks = sumComplete(rows.map((row) => row.shopClicks));
@@ -229,7 +234,7 @@ function conditionalTotals(rows: AdDailyMetricRow[], totals: { cpaUsd: number | 
       metricUnavailableReasons[`${field}Count`] = "MIXED_ATTRIBUTION";
     }
   }
-  return { ...aggregateOutboundMetrics(rows), ...conversionOverrides, purchaseCount, landingPageViews, shopClicks, metricUnavailableReasons,
+  return { outboundClicks, ...conversionOverrides, purchaseCount, landingPageViews, shopClicks, metricUnavailableReasons,
     hasApiMetrics: rows.some((row) => row.source === "API"), attributionContexts: [...new Set(rows.map((row) => JSON.stringify([row.attributionSetting, row.actionReportTime, [...(row.attributionWindows ?? [])].sort()])))],
     attributionSettings: attributions, actionReportTimes: [...new Set(rows.map((row) => row.actionReportTime))],
     cpaUsd: purchaseCount === null ? null : totals.cpaUsd,
