@@ -1,3 +1,4 @@
+import { MetaPurchaseReconciliation, validMetaPurchaseReconciliation } from "./meta-purchase-reconciliation";
 import { MetaSpendReconciliation, validMetaSpendReconciliation } from "./meta-spend-reconciliation";
 import { MetaReportingMeasurement, validMetaReportingMeasurement } from "./meta-reporting-measurements";
 export type MetaMcpNullBasicProjection={version:1;rule:"EXPLICIT_ZERO_CHILDREN_OF_NULL_BASIC_ADSETS";rawAdCount:number;selectedAdCount:number;excludedAdCount:number;excludedAdsetCount:number;excludedAdIdsFingerprint:string;excludedAdsetIdsFingerprint:string;proofFingerprint:string};
@@ -12,6 +13,7 @@ export type MetaMcpPurchaseMeasurement = {
  derivedZeroAdCount:number;proofSemanticFingerprint:string|null;catalogSemanticFingerprint:string;
  accountPurchaseCount:number;accountPurchaseValueUsd:string;adPurchaseValueUsd:string;selectedAdsetPurchaseValueUsd:string;parentMinusAdValueUsd:string;
  derivedZeroCampaignCount?:number;derivedZeroAdsetCount?:number;
+ purchaseCountReconciliation?:MetaPurchaseReconciliation;
  zeroValuePremise:"EMPTY_PURCHASE_EVENT_SUM";providerScalarZeroObserved:false;
 };
 /** Current accessible asset observations, never historical delivery/budget facts. */
@@ -81,7 +83,8 @@ function validRowBasis(v:Record<string,unknown>):boolean{
 }
 function validPurchaseContext(v:Record<string,unknown>,isAd:boolean):boolean{
  const p=v.purchaseMeasurement;if(!record(p))return false;const parentFields=p.derivedZeroCampaignCount!==undefined||p.derivedZeroAdsetCount!==undefined?["derivedZeroCampaignCount","derivedZeroAdsetCount"]:[];
- if(Object.keys(p).sort().join()!==[..."accountPurchaseCount,accountPurchaseValueUsd,adPurchaseValueUsd,aliasesCombined,catalogSemanticFingerprint,countField,definition,derivedZeroAdCount,parentMinusAdValueUsd,proofSemanticFingerprint,providerScalarZeroObserved,reportContext,selectedAdsetPurchaseValueUsd,snapshotAtomic,valueField,zeroValuePremise".split(","),...parentFields].sort().join())return false;
+ if(Object.keys(p).sort().join()!==[..."accountPurchaseCount,accountPurchaseValueUsd,adPurchaseValueUsd,aliasesCombined,catalogSemanticFingerprint,countField,definition,derivedZeroAdCount,parentMinusAdValueUsd,proofSemanticFingerprint,providerScalarZeroObserved,reportContext,selectedAdsetPurchaseValueUsd,snapshotAtomic,valueField,zeroValuePremise".split(","),...parentFields,...(p.purchaseCountReconciliation===undefined?[]:["purchaseCountReconciliation"])].sort().join())return false;
+ if(p.purchaseCountReconciliation!==undefined&&(!validMetaPurchaseReconciliation(p.purchaseCountReconciliation)||p.purchaseCountReconciliation.accountCount!==p.accountPurchaseCount))return false;
  if(parentFields.length&&(!parentFields.every(field=>Number.isInteger(p[field])&&(p[field] as number)>=0&&(p[field] as number)<=50000)||(p.derivedZeroCampaignCount as number)+(p.derivedZeroAdsetCount as number)===0))return false;
  if(p.countField!=="omni_purchase"||p.valueField!=="omni_purchase_values"||p.definition!=="ATTRIBUTED_OMNI_PURCHASE_EVENTS"||p.reportContext!=="MCP_PROVIDER_DEFAULT_UNVERIFIED"||p.snapshotAtomic!==false||p.aliasesCombined!==false||p.zeroValuePremise!=="EMPTY_PURCHASE_EVENT_SUM"||p.providerScalarZeroObserved!==false)return false;
  if(!Number.isInteger(p.derivedZeroAdCount)||(p.derivedZeroAdCount as number)<0||(p.derivedZeroAdCount as number)>50000||!Number.isInteger(p.accountPurchaseCount)||(p.accountPurchaseCount as number)<0||(p.accountPurchaseCount as number)>2147483647||typeof p.catalogSemanticFingerprint!=="string"||!/^[a-f0-9]{64}$(?![\s\S])/.test(p.catalogSemanticFingerprint))return false;

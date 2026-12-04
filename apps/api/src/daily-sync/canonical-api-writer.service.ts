@@ -1,3 +1,4 @@
+import {validMetaPurchaseReconciliation} from "../domain/meta-purchase-reconciliation";
 import { validMetaSpendReconciliation } from "../domain/meta-spend-reconciliation";
 import { beginMetaDayBatch } from "./meta-day-batch";
 import { BadRequestException, Injectable } from "@nestjs/common";
@@ -151,18 +152,21 @@ export class CanonicalApiWriterService {
     }else if(!absoluteAdsetDifference.isZero()||!adSpend.eq(adsetSpend)||[...input.ads,...input.adsets].some(row=>row.currentMetadata?.sourceContext?.spendReconciliation))
       invalid("Meta ad and adset spend totals differ without approved daily evidence.");
     const purchaseEvidence=input.ads[0]?.currentMetadata?.sourceContext?.purchaseMeasurement;
+    const purchaseReconciliation=purchaseEvidence?.purchaseCountReconciliation;
     if([...input.ads,...input.adsets].some(r=>r.currentMetadata?.sourceContext?.purchaseMeasurement)){
       if(!purchaseEvidence||[...input.ads,...input.adsets].some(r=>stableMetadataJson(r.currentMetadata?.sourceContext?.purchaseMeasurement)!==stableMetadataJson(purchaseEvidence)))invalid("Provider purchase evidence differs within the API day.");
-      if(input.ads.reduce((s,r)=>s+r.purchaseCount!,0)!==purchaseEvidence.accountPurchaseCount||input.adsets.reduce((s,r)=>s+r.purchaseCount!,0)!==purchaseEvidence.accountPurchaseCount||
+      if(input.ads.reduce((s,r)=>s+r.purchaseCount!,0)!==(purchaseReconciliation?.adCount??purchaseEvidence.accountPurchaseCount)||input.adsets.reduce((s,r)=>s+r.purchaseCount!,0)!==(purchaseReconciliation?.adsetCount??purchaseEvidence.accountPurchaseCount)||
         !input.ads.reduce((s,r)=>s.plus(r.purchaseValueUsd!),new Prisma.Decimal(0)).eq(purchaseEvidence.adPurchaseValueUsd)||
         !input.adsets.reduce((s,r)=>s.plus(r.purchaseValueUsd!),new Prisma.Decimal(0)).eq(purchaseEvidence.selectedAdsetPurchaseValueUsd)||
         input.ads.filter(r=>r.currentMetadata?.sourceContext?.rawPurchaseNull===true).length!==purchaseEvidence.derivedZeroAdCount)invalid("Provider purchase rows differ from their complete-day evidence.");
-      for(const parent of input.adsets)if(input.ads.filter(r=>r.adsetId===parent.adsetId).reduce((s,r)=>s+r.purchaseCount!,0)!==parent.purchaseCount)invalid("Provider purchase parent count does not reconcile.");
+      const purchaseL1=input.adsets.reduce((s,parent)=>s+Math.abs(input.ads.filter(r=>r.adsetId===parent.adsetId).reduce((n,r)=>n+r.purchaseCount!,0)-parent.purchaseCount!),0);
+      if(purchaseReconciliation?(!validMetaPurchaseReconciliation(purchaseReconciliation)||purchaseReconciliation.day!==day||purchaseL1!==purchaseReconciliation.absoluteDifferences.adToAdset):purchaseL1!==0)invalid("Provider purchase parent count does not reconcile.");
     }
     return this.foundation.publishUnit({
       runId: input.runId, generation: input.generation, unitKey: day,
       metricDate: input.metricDate, checkpointValue: input.checkpointValue,
       ...(spendEvidence?{metaSpendReconciliation:spendEvidence}:{}),
+      ...(purchaseReconciliation?{metaPurchaseReconciliation:purchaseReconciliation}:{}),
       slices: [
         { dataKind: SourceDataKind.META_AD, source: SourceKind.API, policyVersion: input.adPolicyVersion,
           fetchedCount: input.ads.length, pageCount: input.pageCount, complete: true, totalAmount: adSpend },
