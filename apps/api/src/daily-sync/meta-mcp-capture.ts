@@ -117,8 +117,24 @@ export function selectMetaMcpDay(capture:unknown){
  const spendEvidence=metaSpendHierarchyEvidence(original.levels,original.day);
  if(new Prisma.Decimal(spendEvidence.maxAbsoluteDifferenceUsd).gt(10)){const error=metaReconciliationFailure("BASIC_TOTALS");attachMetaCheck(error,{condition:"HIERARCHY_SPEND_TOTAL",metric:"amount_spent",expected:"10.0000",observed:spendEvidence.maxAbsoluteDifferenceUsd,delta:new Prisma.Decimal(spendEvidence.maxAbsoluteDifferenceUsd).minus(10).toString()});throw error;}
  const campaignMap=new Map(original.levels.campaign.map(r=>[r.id,r])),setMap=new Map(original.levels.adset.map(r=>[r.id,r]));
- for(const row of original.levels.adset){const parent=campaignMap.get(row.campaign_id);if(!parent||parent.name!==row.campaign_name)reject("PARENT_IDENTITY");}
- for(const row of original.levels.ad){const parent=setMap.get(row.adset_id),campaign=campaignMap.get(row.campaign_id);if(!parent||!campaign||parent.campaign_id!==row.campaign_id||parent.name!==row.adset_name||campaign.name!==row.campaign_name)reject("PARENT_IDENTITY");}
+ function parentFailure(condition:MetaCheckEvidence["condition"],level:MetaMcpLevel,row:Json):never {
+  const error=metaReconciliationFailure("PARENT_IDENTITY");
+  attachMetaCheck(error,{condition,level,entityFingerprint:metaEntityFingerprint(level,row.id)});throw error;
+ };
+ const referenced=new Set(original.levels.ad.map(row=>row.adset_id));
+ for(const row of original.levels.adset){
+  const parent=campaignMap.get(row.campaign_id),used=referenced.has(row.id);
+  if(!parent)parentFailure(used?"PARENT_CAMPAIGN_MISSING":"UNREFERENCED_CAMPAIGN_MISSING","adset",row);
+  if(parent.name!==row.campaign_name)parentFailure(used?"PARENT_CAMPAIGN_NAME_MISMATCH":"UNREFERENCED_CAMPAIGN_NAME_MISMATCH","adset",row);
+ }
+ for(const row of original.levels.ad){
+  const parent=setMap.get(row.adset_id),campaign=campaignMap.get(row.campaign_id);
+  if(!parent)parentFailure("PARENT_ADSET_MISSING","ad",row);
+  if(!campaign)parentFailure("PARENT_CAMPAIGN_MISSING","ad",row);
+  if(parent.campaign_id!==row.campaign_id)parentFailure("PARENT_CAMPAIGN_ID_MISMATCH","ad",row);
+  if(parent.name!==row.adset_name)parentFailure("PARENT_ADSET_NAME_MISMATCH","ad",row);
+  if(campaign.name!==row.campaign_name)parentFailure("PARENT_CAMPAIGN_NAME_MISMATCH","ad",row);
+ }
  let projected:ReturnType<typeof nullBasicParentProjection>;
  try{projected=nullBasicParentProjection(original);}catch(error){if(error instanceof ProviderFailure&&error.safeCode==="RECONCILIATION_FAILED"&&!["ZERO_PROJECTION","BASIC_TOTALS","LINK_TOTALS","PURCHASE_TOTALS"].includes(error.diagnosticCode??""))reject("ZERO_PROJECTION");throw error;}
  const wire=projected?.wire??original,references=new Set(wire.levels.ad.map(r=>r.adset_id as string));
