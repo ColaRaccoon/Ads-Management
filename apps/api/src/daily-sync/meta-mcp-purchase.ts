@@ -4,7 +4,8 @@ import {Prisma} from "@prisma/client";
 import {stableMetadataJson} from "../domain/meta-current-metadata";
 import {metaReconciliationFailure,MetaReconciliationReason} from "./meta-failure-diagnostic";
 import {metaMcpFingerprint,selectMetaMcpDay,validateMetaMcpCapture} from "./meta-mcp-capture";
-import {MetaMcpWireSnapshot} from "./meta-mcp-wire-reader";
+import {MetaMcpWireSnapshot,MetaMcpLevel} from "./meta-mcp-wire-reader";
+import {attachMetaCheck,metaEntityFingerprint} from "./meta-failure-evidence";
 import {createMetaMcpResidualProof,metaMcpResidualLinkView,metaMcpNeedsLinkProof} from "./meta-mcp-residual-proof";
 type Json=Record<string,unknown>;
 const object=(v:unknown):v is Json=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -14,6 +15,13 @@ const COUNT="omni_purchase",VALUE="omni_purchase_values";
 const COUNT_DEFINITION="The number of purchase events attributed to your ads, based on information received from one or more of your connected Meta Business Tools, or that occur directly on Meta technologies. This doesn't include purchases from messaging ads delivered to and from Europe and Japan.";
 function fail(reason:MetaReconciliationReason='PURCHASE_PROOF_INVALID'):never{throw metaReconciliationFailure(reason);}
 function integer(v:unknown):bigint{if(typeof v!=="string"||!/^(0|[1-9]\d{0,9})$(?![\s\S])/.test(v)||BigInt(v)>2147483647n)fail();return BigInt(v);}
+function assertPurchaseTotal(parent:Json,observed:bigint,level:MetaMcpLevel,relation:"CHILDREN"|"DESCENDANTS") {
+ const expected=integer(parent[COUNT]);if(observed===expected)return;
+ const error=metaReconciliationFailure("PURCHASE_TOTALS");
+ attachMetaCheck(error,{condition:"HIERARCHY_METRIC_TOTAL",level,relation,metric:COUNT,
+  entityFingerprint:metaEntityFingerprint(level,parent.id),expected:expected.toString(),observed:observed.toString(),delta:(observed-expected).toString()});
+ throw error;
+}
 export function metaMcpPurchaseValue(row:Json):Prisma.Decimal{
  const value=row[VALUE];if(!object(value)||value.unit!=="USD"||typeof value.value!=="string"||!/^(0|[1-9]\d{0,9})(\.\d{1,4})?$(?![\s\S])/.test(value.value))fail();
  return new Prisma.Decimal(value.value);
@@ -48,7 +56,7 @@ function deriveParentZeros(wire:MetaMcpWireSnapshot,selected:ReturnType<typeof s
  const total=(rows:Json[],field:string)=>rows.reduce((sum,row)=>sum+(row[field]===null?0n:integer(row[field])),0n);
  const spend=(row:Json)=>{if(!object(row.amount_spent)||row.amount_spent.unit!=="USD"||typeof row.amount_spent.value!=="string")fail();return new Prisma.Decimal(row.amount_spent.value);};
  const infer=(parent:Json,children:Json[],level:"campaign"|"adset")=>{
-  if(total(children,COUNT)!==integer(parent[COUNT]))fail("PURCHASE_TOTALS");
+  assertPurchaseTotal(parent,total(children,COUNT),level==="campaign"?"ad_account":"campaign","CHILDREN");
   if(!metaSpendWithinTolerance(children.reduce((sum,row)=>sum.plus(spend(row)),new Prisma.Decimal(0)),spend(parent))||["impressions","clicks","link_click"].some(field=>total(children,field)!==integer(parent[field])))fail("BASIC_TOTALS");
   return children.map(row=>{if(row[COUNT]!==null)return row;if(row[VALUE]!==null)fail();targets.push({level,id:row.id as string,rawCount:null,rawValue:null,basis:"DERIVED_PURCHASE_ZERO_RESIDUAL"});return {...row,[COUNT]:"0",[VALUE]:{value:"0.0000",unit:"USD"}};});
  };
@@ -78,8 +86,9 @@ function derive(capture:unknown,catalog:unknown){
  }
  const parentProof:Json[]=[];
  const total=(rows:Json[])=>rows.reduce((s,r)=>s+(r[COUNT]===null?0n:integer(r[COUNT])),0n);
- const check=(parent:Json,children:Json[],descendants:Json[],level:string)=>{
-  const parentCount=integer(parent[COUNT]),known=total(descendants);if(total(children)!==parentCount||known!==parentCount)fail("PURCHASE_TOTALS");
+ const check=(parent:Json,children:Json[],descendants:Json[],level:MetaMcpLevel)=>{
+  const parentCount=integer(parent[COUNT]),known=total(descendants);
+  assertPurchaseTotal(parent,total(children),level,"CHILDREN");assertPurchaseTotal(parent,known,level,"DESCENDANTS");
   const coreCount=(rows:Json[],field:string)=>rows.reduce((n,r)=>n+(r[field]===null?0n:integer(r[field])),0n);
   const coreSpend=(r:Json)=>{if(!object(r.amount_spent)||r.amount_spent.unit!=="USD"||typeof r.amount_spent.value!=="string")fail();return new Prisma.Decimal(r.amount_spent.value);};
   if(!metaSpendWithinTolerance(children.reduce((n,r)=>n.plus(coreSpend(r)),new Prisma.Decimal(0)),coreSpend(parent))||["impressions","clicks","link_click"].some(f=>coreCount(children,f)!==integer(parent[f])||coreCount(descendants,f)!==integer(parent[f])))fail("BASIC_TOTALS");
@@ -89,7 +98,8 @@ function derive(capture:unknown,catalog:unknown){
  for(const p of selected.selectedAdsets){const ads=wire.levels.ad.filter(r=>r.adset_id===p.id);check(p,ads,ads,"adset");}
  for(const p of wire.levels.campaign)check(p,selected.selectedAdsets.filter(r=>r.campaign_id===p.id),wire.levels.ad.filter(r=>r.campaign_id===p.id),"campaign");
  check(wire.levels.ad_account[0],wire.levels.campaign,wire.levels.ad,"ad_account");
- if(total(wire.levels.ad)!==integer(wire.levels.ad_account[0][COUNT])||total(selected.selectedAdsets)!==integer(wire.levels.ad_account[0][COUNT]))fail("PURCHASE_TOTALS");
+ assertPurchaseTotal(wire.levels.ad_account[0],total(wire.levels.ad),"ad_account","DESCENDANTS");
+ assertPurchaseTotal(wire.levels.ad_account[0],total(selected.selectedAdsets),"ad_account","CHILDREN");
  parentProof.sort((a,b)=>String(a.level).localeCompare(String(b.level))||String(a.id).localeCompare(String(b.id)));
  return {version:1 as const,status:"DERIVED_PURCHASE_ZERO_RESIDUAL" as const,rawCaptureFingerprint:selected.selection.rawCaptureFingerprint,catalogSemanticFingerprint,accountId:wire.accountId,day:wire.day,targetIds:targets.map(r=>r.id as string).sort(),parentProof,premises:META_MCP_PURCHASE_PREMISES,rawNullsPreserved:true as const,providerRequests:0 as const,...(selected.selection.nullBasicParentProjection?{nullBasicParentProjection:selected.selection.nullBasicParentProjection}:{}),...(parents.targets.length?{derivedParentTargets:parents.targets}:{})};
 }
