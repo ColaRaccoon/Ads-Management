@@ -38,10 +38,11 @@ export async function runReconciliation(args = process.argv.slice(2)) {
     const adapters = { META: new MetaPerformanceAdapter(prisma, management), GOOGLE: new GooglePerformanceAdapter(prisma, management),
       CAFE24: new Cafe24PerformanceAdapter(prisma, management), COUPANG: new CoupangPerformanceAdapter(management), NAVER: new NaverPerformanceAdapter(management) };
     const aggregation = new UnifiedAggregationRepository(prisma);
-    const scopes = await new UnifiedReportRepository(management).access([...PLATFORMS]);
+    const scopes = await new UnifiedReportRepository(management).access(options.platform ? [options.platform] : [...PLATFORMS]);
     const result = await reconcilePublications({ scopes, options, repository: new ReconciliationRepository(prisma), aggregation, management,
       worker: new UnifiedAggregationWorker(aggregation, management, adapters), adapters });
-    return { through: options.through, lookback: options.lookback, limit: options.limit, ...result };
+    return { through: options.through, lookback: options.lookback, limit: options.limit,
+      ...(options.platform ? { platform: options.platform } : {}), ...result };
   } finally { await client.$disconnect(); }
 }
 
