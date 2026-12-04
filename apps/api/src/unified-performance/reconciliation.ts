@@ -7,13 +7,14 @@ import type { UnifiedManagementRepository } from "./management.repository";
 import type { ReportScope } from "./report.repository";
 import type { ReconciliationCandidate, ReconciliationCheckOutcome, ReconciliationRepository } from "./reconciliation.repository";
 import type { AdapterBatch, Platform, SourceAdapter } from "./types";
+import { PLATFORMS } from "./types";
 
-export type ReconciliationOptions = { through: string; lookback: number; limit: number; deadlineMs: number };
+export type ReconciliationOptions = { through: string; lookback: number; limit: number; deadlineMs: number; platform?: Platform };
 const shift = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
 export function reconciliationOptions(args: string[], now = new Date()): ReconciliationOptions {
   const values = new Map<string, string>();
   for (const arg of args) {
-    const match = /^--(through|lookback|limit|deadline-seconds)=(.+)$/.exec(arg);
+    const match = /^--(through|lookback|limit|deadline-seconds|platform)=(.+)$/.exec(arg);
     if (!match || values.has(match[1])) throw new Error("INVALID_RECONCILIATION_ARGUMENTS");
     values.set(match[1], match[2]);
   }
@@ -24,7 +25,10 @@ export function reconciliationOptions(args: string[], now = new Date()): Reconci
     const raw = values.get(key) ?? String(fallback), n = Number(raw);
     if (!/^\d+$/.test(raw) || !Number.isInteger(n) || n < min || n > max) throw new Error("INVALID_RECONCILIATION_BOUND"); return n;
   };
-  return { through, lookback: integer("lookback", 7, 0, 31), limit: integer("limit", 100, 4, 500), deadlineMs: integer("deadline-seconds", 1200, 30, 2700) * 1000 };
+  const platform = values.get("platform") as Platform | undefined;
+  if (platform !== undefined && !PLATFORMS.includes(platform)) throw new Error("INVALID_RECONCILIATION_PLATFORM");
+  return { through, lookback: integer("lookback", 7, 0, 31), limit: integer("limit", 100, 4, 500), deadlineMs: integer("deadline-seconds", 1200, 30, 2700) * 1000,
+    ...(platform ? { platform } : {}) };
 }
 export function publicationEvidence(batch: AdapterBatch): boolean {
   const native = batch.nativeResults?.some(row => row.kind === "SUMMARY" &&

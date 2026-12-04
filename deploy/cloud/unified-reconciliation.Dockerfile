@@ -27,4 +27,4 @@ COPY --from=build --chown=node:node /srv/app/apps/api/package.json ./apps/api/pa
 COPY --from=build --chown=node:node /srv/app/packages/shared ./packages/shared
 COPY --chown=node:node deploy/cloud/certs/supabase-prod-ca-2021.crt ./deploy/cloud/certs/supabase-prod-ca-2021.crt
 USER node
-CMD ["node", "apps/api/dist/unified-performance/reconciliation-entrypoint.js"]
+CMD ["timeout", "--verbose", "--kill-after=10s", "270s", "node", "apps/api/dist/unified-performance/reconciliation-scheduled-entrypoint.js"]
