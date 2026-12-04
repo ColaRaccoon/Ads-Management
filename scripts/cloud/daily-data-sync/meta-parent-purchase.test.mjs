@@ -78,6 +78,19 @@ test('parent identity failures identify the exact condition without publishing r
 });
 
 function orphanCapture(){const c=hierarchy();c.levels.adset.push({...structuredClone(c.levels.adset[0]),id:'8',campaign_id:'9',campaign_name:'ABSENT_CAMPAIGN'});c.missingParentIds.campaign=['9'];return c;}
+test('purchase mismatches expose bounded numeric evidence at the failing hierarchy without relaxing totals',()=>{
+ for(const nullParent of [false,true]){
+  const c=hierarchy();c.levels.ad_account[0].omni_purchase='1';c.levels.ad_account[0].omni_purchase_values.value='1';
+  if(nullParent)nullPurchase(c.levels.campaign[0]);
+  assert.throws(()=>proof(c),error=>{
+   const evidence=getMetaFailureEvidence(error);
+   assert.equal(error.diagnosticCode,'PURCHASE_TOTALS');
+   assert.equal(evidence.check.level,'ad_account');assert.equal(evidence.check.metric,'omni_purchase');
+   assert.equal(evidence.check.expected,'1');assert.equal(evidence.check.observed,'0');assert.equal(evidence.check.delta,'-1');
+   return true;
+  });
+ }
+});
 test('zero-activity unreferenced adsets with absent campaign reports do not block dated spend',()=>{
  for(const nullable of [false,true]){
   const c=orphanCapture();
