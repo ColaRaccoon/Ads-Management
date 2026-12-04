@@ -44,7 +44,7 @@ test('frozen v8 no-parent proof body/hash and normalized business rows remain ex
 
 test('reconciliation diagnostics separate purchase/basic totals, parent identity and malformed captures',()=>{
  const cases=[
-  [c=>{c.levels.ad_account[0].omni_purchase='1';c.levels.ad_account[0].omni_purchase_values.value='1';},'PURCHASE_TOTALS'],
+  [c=>{c.levels.ad_account[0].omni_purchase='2';c.levels.ad_account[0].omni_purchase_values.value='2';},'PURCHASE_TOTALS'],
   [c=>{c.levels.adset[0].impressions='1';},'BASIC_TOTALS'],
   [c=>{c.levels.ad[0].adset_name='OTHER_SYNTHETIC_NAME';},'PARENT_IDENTITY'],
   [c=>{c.paginationComplete=false;},'CAPTURE_INVALID']
@@ -78,15 +78,15 @@ test('parent identity failures identify the exact condition without publishing r
 });
 
 function orphanCapture(){const c=hierarchy();c.levels.adset.push({...structuredClone(c.levels.adset[0]),id:'8',campaign_id:'9',campaign_name:'ABSENT_CAMPAIGN'});c.missingParentIds.campaign=['9'];return c;}
-test('purchase mismatches expose bounded numeric evidence at the failing hierarchy without relaxing totals',()=>{
+test('purchase mismatches above the tolerance expose bounded numeric evidence',()=>{
  for(const nullParent of [false,true]){
-  const c=hierarchy();c.levels.ad_account[0].omni_purchase='1';c.levels.ad_account[0].omni_purchase_values.value='1';
+  const c=hierarchy();c.levels.ad_account[0].omni_purchase='2';c.levels.ad_account[0].omni_purchase_values.value='2';
   if(nullParent)nullPurchase(c.levels.campaign[0]);
   assert.throws(()=>proof(c),error=>{
    const evidence=getMetaFailureEvidence(error);
    assert.equal(error.diagnosticCode,'PURCHASE_TOTALS');
    assert.equal(evidence.check.level,'ad_account');assert.equal(evidence.check.metric,'omni_purchase');
-   assert.equal(evidence.check.expected,'1');assert.equal(evidence.check.observed,'0');assert.equal(evidence.check.delta,'-1');
+   assert.equal(evidence.check.expected,'2');assert.equal(evidence.check.observed,'0');assert.equal(evidence.check.delta,'-2');
    return true;
   });
  }
@@ -113,4 +113,49 @@ test('orphan exclusion rejects every nonzero basic or purchase metric and every 
  assert.throws(()=>selectMetaMcpDay(c),e=>e.diagnosticCode==='PARENT_IDENTITY');
  const invalid=orphanCapture();invalid.missingParentIds.campaign=[];
  assert.throws(()=>selectMetaMcpDay(invalid),e=>e.diagnosticCode==='CAPTURE_INVALID');
+});
+
+function setPurchase(row,count){row.omni_purchase=String(count);row.omni_purchase_values={value:String(count),unit:'USD'};}
+test('daily purchase tolerance preserves 29/30 source counts, raw capture and records a warning',()=>{
+ for(const parentCount of [29,31]){
+  const c=hierarchy();for(const level of ['ad','adset','campaign','ad_account'])setPurchase(c.levels[level][0],30);
+  setPurchase(c.levels.adset[0],parentCount);const before=JSON.stringify(c),result=normalize(c);
+  assert.equal(JSON.stringify(c),before);assert.equal(result.ads[0].purchaseCount,30);assert.equal(result.adsets[0].purchaseCount,parentCount);
+  const e=result.ads[0].currentMetadata.sourceContext.purchaseMeasurement.purchaseCountReconciliation;
+  assert.equal(e.maxAbsoluteDifference,1);assert.equal(e.absoluteDifferences.adToAdset,1);assert.equal(e.countsAllocated,false);
+  assert.equal(validCurrentMetadata(result.ads[0].currentMetadata),true);
+  const forged=structuredClone(result.ads[0].currentMetadata);forged.sourceContext.purchaseMeasurement.purchaseCountReconciliation.limit=2;
+  assert.equal(validCurrentMetadata(forged),false);
+ }
+});
+test('one-count tolerance cannot fabricate a null zero; independent exact ancestor still permits zero',()=>{
+ const c=hierarchy();for(const level of ['adset','campaign','ad_account'])setPurchase(c.levels[level][0],1);nullPurchase(c.levels.ad[0]);
+ assert.throws(()=>proof(c));
+ setPurchase(c.levels.campaign[0],0);setPurchase(c.levels.ad_account[0],0);
+ const p=proof(c),result=normalize(c,p);assert.equal(result.ads[0].purchaseCount,0);assert.equal(result.adsets[0].purchaseCount,1);
+ assert.equal(p.parentProof.find(p=>p.level==='adset').residualCount,'1');
+});
+test('day-wide L1 budget rejects cancellation and cumulative one-count differences',()=>{
+ for(const second of [29,31]){
+  const c=hierarchy();for(const level of ['ad','adset','campaign','ad_account'])setPurchase(c.levels[level][0],30);
+  c.levels.adset.push({...structuredClone(c.levels.adset[0]),id:'4',name:'SECOND_SET'});
+  c.levels.ad.push({...structuredClone(c.levels.ad[0]),id:'5',adset_id:'4',adset_name:'SECOND_SET'});
+  setPurchase(c.levels.campaign[0],60);setPurchase(c.levels.ad_account[0],60);
+  setPurchase(c.levels.adset[0],29);setPurchase(c.levels.adset[1],second);
+  assert.throws(()=>proof(c));
+ }
+});
+
+test('writer requires exact day-wide purchase evidence and forwards the persisted warning evidence',async()=>{
+ const {CanonicalApiWriterService}=await import('../../../apps/api/src/daily-sync/canonical-api-writer.service.ts');
+ process.env.DAILY_SYNC_META_TRANSPORT='MCP';process.env.DAILY_SYNC_META_MCP_USE_CASE='OWN_ACCOUNT_INTERNAL_REPORTING';
+ const c=hierarchy();for(const level of ['ad','adset','campaign','ad_account'])setPurchase(c.levels[level][0],30);setPurchase(c.levels.adset[0],29);
+ const n=normalize(c);let published;
+ const writer=new CanonicalApiWriterService({}, {publishUnit:async input=>{published=input;return {published:2};}}, {},{},{});
+ const input={connectionId:'c',runId:'r',generation:1n,metricDate:new Date('2026-10-08Z'),pageCount:4,adPolicyVersion:1,adsetPolicyVersion:1,
+  expectedCredentialRef:'protected',expectedCredentialExpiresAt:new Date(Date.now()+30*86400000),expectedMetaTransport:'MCP',ads:n.ads,adsets:n.adsets};
+ await writer.publishMetaDay(input);assert.equal(published.metaPurchaseReconciliation.adCount,30);assert.equal(published.metaPurchaseReconciliation.adsetCount,29);
+ for(const mutate of [i=>{i.ads[0].purchaseCount=31},i=>{for(const r of [...i.ads,...i.adsets])delete r.currentMetadata.sourceContext.purchaseMeasurement.purchaseCountReconciliation},i=>{for(const r of [...i.ads,...i.adsets])r.currentMetadata.sourceContext.purchaseMeasurement.purchaseCountReconciliation.day='2026-10-09'}]){
+  const forged=structuredClone(input);mutate(forged);await assert.rejects(()=>writer.publishMetaDay(forged));
+ }
 });

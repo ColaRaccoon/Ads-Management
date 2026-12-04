@@ -1,3 +1,4 @@
+import {META_PURCHASE_WARNING,MetaPurchaseReconciliation,validMetaPurchaseReconciliation} from "../domain/meta-purchase-reconciliation";
 import { META_SPEND_WARNING, MetaSpendReconciliation, validMetaSpendReconciliation } from "../domain/meta-spend-reconciliation";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -34,6 +35,7 @@ export type PublishSlice = {
 };
 export type PublishUnit = {
   metaSpendReconciliation?: MetaSpendReconciliation;
+  metaPurchaseReconciliation?: MetaPurchaseReconciliation;
   runId: string;
   unitKey: string;
   generation: bigint;
@@ -268,7 +270,8 @@ export class SyncFoundationService {
     if(input.metaSpendReconciliation&&(!validMetaSpendReconciliation(input.metaSpendReconciliation)||
       input.metaSpendReconciliation.day!==input.metricDate.toISOString().slice(0,10)||!isMetaApiPublication(input.slices)||
       input.slices.some(slice=>!slice.totalAmount?.eq(slice.dataKind===SourceDataKind.META_AD?input.metaSpendReconciliation!.adSpendUsd:input.metaSpendReconciliation!.adsetSpendUsd))))syncError("RECONCILIATION_FAILED");
-    const metaWarnings=input.metaSpendReconciliation?[META_SPEND_WARNING]:[];
+    if(input.metaPurchaseReconciliation&&(!validMetaPurchaseReconciliation(input.metaPurchaseReconciliation)||input.metaPurchaseReconciliation.day!==input.metricDate.toISOString().slice(0,10)||!isMetaApiPublication(input.slices)))syncError("RECONCILIATION_FAILED");
+    const metaWarnings=[...(input.metaSpendReconciliation?[META_SPEND_WARNING]:[]),...(input.metaPurchaseReconciliation?[META_PURCHASE_WARNING]:[])];
     assertEnabled();
     for (const slice of input.slices) {
       assertBoundedRows(slice.dataKind, slice.fetchedCount, slice.pageCount, slice.complete);
@@ -353,7 +356,9 @@ export class SyncFoundationService {
         targetId: `${run.id}:${input.unitKey}`, result: SecurityAuditResult.SUCCESS,
         afterJson: { connectionId: run.connectionId, requestKeyHash: requestKeyHash(run.requestKey),
           dataKinds: input.slices.map((slice) => slice.dataKind), fetched, published,
-          ...(input.metaSpendReconciliation?{warningCodes:metaWarnings,metaSpendReconciliation:input.metaSpendReconciliation}:{}) }
+          ...(metaWarnings.length?{warningCodes:metaWarnings}:{}),
+          ...(input.metaSpendReconciliation?{metaSpendReconciliation:input.metaSpendReconciliation}:{}),
+          ...(input.metaPurchaseReconciliation?{metaPurchaseReconciliation:input.metaPurchaseReconciliation}:{}) }
       });
       await assertFenced(tx, run.connectionId, run.id, input.generation);
       if (run.deadlineAt <= new Date()) syncError("RUN_LIMIT_EXCEEDED");

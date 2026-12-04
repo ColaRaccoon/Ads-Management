@@ -29,7 +29,7 @@ test('exact and inclusive daily $10 boundaries preserve original amounts and str
 });
 test('over $10 rejects with bounded numeric evidence; counts, pagination and membership stay strict',()=>{
  for(const delta of ['10.0001','-10.0001'])assert.throws(()=>normalize(capture(delta)),e=>{assert.equal(e.diagnosticCode,'BASIC_TOTALS');assert.equal(getMetaFailureEvidence(e).check.observed,'10.0001');return true;});
- for(const change of [c=>c.levels.ad[0].impressions='1',c=>c.levels.ad[0].omni_purchase='1',c=>c.paginationComplete=false,c=>c.levels.ad[0].adset_id='99']){
+ for(const change of [c=>c.levels.ad[0].impressions='1',c=>c.levels.ad[0].omni_purchase='2',c=>c.paginationComplete=false,c=>c.levels.ad[0].adset_id='99']){
   const c=capture('0.06');change(c);assert.throws(()=>normalize(c));
  }
 });
