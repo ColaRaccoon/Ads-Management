@@ -4,6 +4,10 @@ import {META_MCP_PURCHASE_FIELDS} from '../../../apps/api/src/daily-sync/meta-mc
 import {createMetaMcpPurchaseResidualProof,validateMetaMcpPurchaseResidualProof} from '../../../apps/api/src/daily-sync/meta-mcp-purchase.ts';
 import {normalizeMetaMcpPurchaseSnapshot} from '../../../apps/api/src/daily-sync/meta-mcp-ads.client.ts';
 import {validCurrentMetadata} from '../../../apps/api/src/domain/meta-current-metadata.ts';
+// Use the same CommonJS module instance as the API for WeakMap evidence.
+const requireApi=createRequire(import.meta.url);
+const {selectMetaMcpDay}=requireApi('../../../apps/api/src/daily-sync/meta-mcp-capture.ts');
+const {getMetaFailureEvidence,safeMetaFailureEvidence}=requireApi('../../../apps/api/src/daily-sync/meta-failure-evidence.ts');
 function zeroCapture(){const levels={ad:[],adset:[],campaign:[],ad_account:[{id:'2138525300002203',name:'SYNTHETIC_PRIVATE_ACCOUNT',timezone_name:'Asia/Seoul',amount_spent:{value:'0',unit:'USD'},impressions:'0',link_click:'0',clicks:'0',reach:'0',frequency:'0',omni_purchase:'0',offsite_conversion_fb_pixel_purchase:'0',omni_purchase_values:{value:'0',unit:'USD'},offsite_conversion_fb_pixel_purchase_values:{value:'0',unit:'USD'},date_start:'2026-10-08',date_stop:'2026-10-08'}]};const client='Abcdefghijklmnopq123';return {version:1,transport:'META_ADS_MCP',profile:'PURCHASE_V1',accountId:'2138525300002203',day:'2026-10-08',observedAtUtc:new Date().toISOString(),clientConversationId:client,pageCount:4,byteCount:500,status:'COMPLETE_WIRE_UNVERIFIED_IDENTITY',levels,queries:Object.fromEntries(Object.keys(levels).map(level=>[level,{ad_account_id:'2138525300002203',fields:[...META_MCP_PURCHASE_FIELDS[level]],level,time_range:JSON.stringify({since:'2026-10-08',until:'2026-10-08'}),time_increment:'1',object_state:'live',include_additional_context:false,client_conversation_id:client,limit:1000}])),moneyUnits:['USD'],paginationComplete:true,datesVerified:true,identityVerified:false,missingParentIds:{campaign:[],adset:[]},currencyVerified:false,attributionVerified:false,metricsNormalized:false,productionReady:false};}
 const purchaseDefinition="The number of purchase events attributed to your ads, based on information received from one or more of your connected Meta Business Tools, or that occur directly on Meta technologies. This doesn't include purchases from messaging ads delivered to and from Europe and Japan.";
 function catalog(capture){return {version:1,server:'https://mcp.facebook.com/ads',tool:'ads_get_field_context',client_conversation_id:capture.clientConversationId,fields:[{name:'omni_purchase',type:'INTEGER',is_metric:true,description:purchaseDefinition,levels:['ad','adset','campaign','ad_account']},{name:'omni_purchase_values',type:'CURRENCY',is_metric:true,description:'The total value of purchases.',levels:['ad','adset','campaign','ad_account']}]};}
@@ -46,4 +50,30 @@ test('reconciliation diagnostics separate purchase/basic totals, parent identity
   [c=>{c.paginationComplete=false;},'CAPTURE_INVALID']
  ];
  for(const [mutate,reason] of cases){const capture=hierarchy();mutate(capture);assert.throws(()=>proof(capture),e=>e.safeCode==='RECONCILIATION_FAILED'&&e.diagnosticCode===reason);}
+});
+
+test('parent identity failures identify the exact condition without publishing raw IDs or names',()=>{
+ const cases=[
+  [c=>{c.levels.adset[0].campaign_name='RENAMED';},'PARENT_CAMPAIGN_NAME_MISMATCH','adset'],
+  [c=>{c.levels.ad[0].adset_name='RENAMED';},'PARENT_ADSET_NAME_MISMATCH','ad'],
+  [c=>{c.levels.ad[0].campaign_name='RENAMED';},'PARENT_CAMPAIGN_NAME_MISMATCH','ad'],
+  [c=>{c.levels.adset=[];c.missingParentIds.adset=['2'];},'PARENT_ADSET_MISSING','ad'],
+  [c=>{c.levels.campaign=[];c.missingParentIds.campaign=['1'];},'PARENT_CAMPAIGN_MISSING','adset'],
+  [c=>{c.levels.ad=[];c.levels.campaign=[];c.missingParentIds.campaign=['1'];},'UNREFERENCED_CAMPAIGN_MISSING','adset'],
+  [c=>{c.levels.ad=[];c.levels.adset[0].campaign_name='RENAMED';},'UNREFERENCED_CAMPAIGN_NAME_MISMATCH','adset'],
+  [c=>{c.levels.campaign.push({...c.levels.campaign[0],id:'9'});c.levels.ad[0].campaign_id='9';},'PARENT_CAMPAIGN_ID_MISMATCH','ad']
+ ];
+ for(const [mutate,condition,level] of cases){
+  const c=hierarchy();mutate(c);const before=JSON.stringify(c);
+  assert.throws(()=>selectMetaMcpDay(c),error=>{
+   assert.equal(error.diagnosticCode,'PARENT_IDENTITY');
+   const evidence=getMetaFailureEvidence(error);
+   assert.equal(evidence.check.condition,condition);assert.equal(evidence.check.level,level);
+   assert.match(evidence.check.entityFingerprint,/^[a-f0-9]{64}$/);
+   assert.deepEqual(safeMetaFailureEvidence(evidence),evidence);
+   assert.equal(/RENAMED|TEST_|2138525300002203/.test(JSON.stringify(evidence)),false);
+   return true;
+  });
+  assert.equal(JSON.stringify(c),before);
+ }
 });
