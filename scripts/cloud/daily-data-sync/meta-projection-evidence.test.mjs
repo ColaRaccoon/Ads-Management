@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectedCapture } from './meta-null-basic-projection.test.mjs';
 import { selectMetaMcpDay, metaMcpFingerprint } from '../../../apps/api/src/daily-sync/meta-mcp-capture.ts';
-import { getMetaFailureEvidence, safeMetaFailureEvidence, attachMetaCapture, metaCaptureSummary } from '../../../apps/api/src/daily-sync/meta-failure-evidence.ts';
+import { createRequire } from 'node:module';
+// Match the API's CommonJS instance: evidence is held in a module-local WeakMap.
+const { getMetaFailureEvidence, safeMetaFailureEvidence, attachMetaCapture, metaCaptureSummary } = createRequire(import.meta.url)('../../../apps/api/src/daily-sync/meta-failure-evidence.ts');
 import { safeMetaRuntimeFailureDiagnostic, retryableMetaReconciliationDiagnostic, markMetaFailureStage } from '../../../apps/api/src/daily-sync/meta-failure-diagnostic.ts';
 import { securityAuditData } from '../../../apps/api/src/security-audit/security-audit.types.ts';
 

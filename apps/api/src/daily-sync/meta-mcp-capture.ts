@@ -17,6 +17,13 @@ function hasReportingActivity(wire: MetaMcpWireSnapshot, row: Json, isAd: boolea
   return value != null && Number(value) !== 0;
  });
 }
+/** Unreferenced metadata may be absent from the dated campaign report. It can
+ * only be excluded when every available daily measurement proves no activity. */
+function assertInactiveUnreferencedAdset(wire:MetaMcpWireSnapshot,row:Json) {
+ if(hasReportingActivity(wire,row,false)||!new Prisma.Decimal((row.amount_spent as Json).value as string).isZero()||
+  ["impressions","link_click","clicks","reach","frequency"].some(f=>row[f]!==null&&(typeof row[f]!=="string"||!new Prisma.Decimal(row[f] as string).isZero()))||
+  wire.profile&&META_MCP_PURCHASE_NAMES.some(f=>row[f]!==null&&!new Prisma.Decimal(f.endsWith("_values")?(row[f] as Json).value as string:row[f] as string).isZero()))reject("ADSET_MEMBERSHIP");
+}
 const object=(v:unknown):v is Json=>!!v&&typeof v==="object"&&!Array.isArray(v);
 export const metaMcpFingerprint=(v:unknown)=>createHash("sha256").update(stableMetadataJson(v)).digest("hex");
 export type MetaMcpSelection={policy:"REFERENCED_ADSETS_FROM_COMPLETE_WIRE";rawCaptureFingerprint:string;rawStatus:"COMPLETE_WIRE_UNVERIFIED_IDENTITY";rawIdentityVerified:false;
@@ -124,6 +131,9 @@ export function selectMetaMcpDay(capture:unknown){
  const referenced=new Set(original.levels.ad.map(row=>row.adset_id));
  for(const row of original.levels.adset){
   const parent=campaignMap.get(row.campaign_id),used=referenced.has(row.id);
+  // Preserve the complete raw capture and its missing-parent attestation. Only
+  // metadata-only adsets that no ad references can omit a campaign report row.
+  if(!parent&&!used){assertInactiveUnreferencedAdset(original,row);continue;}
   if(!parent)parentFailure(used?"PARENT_CAMPAIGN_MISSING":"UNREFERENCED_CAMPAIGN_MISSING","adset",row);
   if(parent.name!==row.campaign_name)parentFailure(used?"PARENT_CAMPAIGN_NAME_MISMATCH":"UNREFERENCED_CAMPAIGN_NAME_MISMATCH","adset",row);
  }
@@ -139,8 +149,7 @@ export function selectMetaMcpDay(capture:unknown){
  try{projected=nullBasicParentProjection(original);}catch(error){if(error instanceof ProviderFailure&&error.safeCode==="RECONCILIATION_FAILED"&&!["ZERO_PROJECTION","BASIC_TOTALS","LINK_TOTALS","PURCHASE_TOTALS"].includes(error.diagnosticCode??""))reject("ZERO_PROJECTION");throw error;}
  const wire=projected?.wire??original,references=new Set(wire.levels.ad.map(r=>r.adset_id as string));
  const selected=wire.levels.adset.filter(r=>references.has(r.id as string)),excluded=wire.levels.adset.filter(r=>!references.has(r.id as string));if(selected.length!==references.size)reject("ADSET_MEMBERSHIP");
- if(excluded.some(r=>hasReportingActivity(wire,r,false)))reject("ADSET_MEMBERSHIP");
- for(const row of excluded){if(!new Prisma.Decimal((row.amount_spent as Json).value as string).isZero()||["impressions","link_click","clicks","reach","frequency"].some(f=>row[f]!==null&&(typeof row[f]!=="string"||!new Prisma.Decimal(row[f] as string).isZero())))reject("ADSET_MEMBERSHIP");if(wire.profile&&META_MCP_PURCHASE_NAMES.some(f=>row[f]!==null&&!new Prisma.Decimal(f.endsWith("_values")?(row[f] as Json).value as string:row[f] as string).isZero()))reject("ADSET_MEMBERSHIP");}
+ for(const row of excluded)assertInactiveUnreferencedAdset(wire,row);
  const selection:MetaMcpSelection={policy:"REFERENCED_ADSETS_FROM_COMPLETE_WIRE",rawCaptureFingerprint:metaMcpFingerprint(original),rawStatus:"COMPLETE_WIRE_UNVERIFIED_IDENTITY",rawIdentityVerified:false,rawAdsetCount:wire.levels.adset.length,selectedAdsetCount:selected.length,excludedAdsetCount:excluded.length,selectedAdsetFingerprint:metaMcpFingerprint([...references].sort()),excludedReason:"CURRENT_METADATA_ONLY_UNREFERENCED",...(projected?{nullBasicParentProjection:projected.projection}:{})};
  return {wire,...(projected?{rawWire:original}:{}),selectedAdsets:selected,excludedAdsets:excluded,selection};
 }
