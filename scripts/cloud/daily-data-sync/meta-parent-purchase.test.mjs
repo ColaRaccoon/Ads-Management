@@ -59,7 +59,6 @@ test('parent identity failures identify the exact condition without publishing r
   [c=>{c.levels.ad[0].campaign_name='RENAMED';},'PARENT_CAMPAIGN_NAME_MISMATCH','ad'],
   [c=>{c.levels.adset=[];c.missingParentIds.adset=['2'];},'PARENT_ADSET_MISSING','ad'],
   [c=>{c.levels.campaign=[];c.missingParentIds.campaign=['1'];},'PARENT_CAMPAIGN_MISSING','adset'],
-  [c=>{c.levels.ad=[];c.levels.campaign=[];c.missingParentIds.campaign=['1'];},'UNREFERENCED_CAMPAIGN_MISSING','adset'],
   [c=>{c.levels.ad=[];c.levels.adset[0].campaign_name='RENAMED';},'UNREFERENCED_CAMPAIGN_NAME_MISMATCH','adset'],
   [c=>{c.levels.campaign.push({...c.levels.campaign[0],id:'9'});c.levels.ad[0].campaign_id='9';},'PARENT_CAMPAIGN_ID_MISMATCH','ad']
  ];
@@ -76,4 +75,29 @@ test('parent identity failures identify the exact condition without publishing r
   });
   assert.equal(JSON.stringify(c),before);
  }
+});
+
+function orphanCapture(){const c=hierarchy();c.levels.adset.push({...structuredClone(c.levels.adset[0]),id:'8',campaign_id:'9',campaign_name:'ABSENT_CAMPAIGN'});c.missingParentIds.campaign=['9'];return c;}
+test('zero-activity unreferenced adsets with absent campaign reports do not block dated spend',()=>{
+ for(const nullable of [false,true]){
+  const c=orphanCapture();
+  if(nullable)for(const f of ['impressions','clicks','reach','frequency','link_click','omni_purchase','omni_purchase_values','offsite_conversion_fb_pixel_purchase','offsite_conversion_fb_pixel_purchase_values'])c.levels.adset[1][f]=null;
+  const before=JSON.stringify(c),selected=selectMetaMcpDay(c),result=normalize(c);
+  assert.deepEqual(selected.selectedAdsets.map(r=>r.id),['2']);assert.equal(selected.excludedAdsets.length,1);
+  assert.equal(selected.wire.levels.adset.length,2);assert.deepEqual(selected.wire.missingParentIds,{campaign:['9'],adset:[]});
+  assert.equal(result.ads.length,1);assert.equal(result.adsets.length,1);assert.equal(result.ads[0].spendUsd,'0.0000');
+  assert.equal(result.ads[0].currentMetadata.sourceContext.measurementEvidence.excludedAdsetCount,1);
+  assert.equal(JSON.stringify(c),before);
+ }
+});
+test('orphan exclusion rejects every nonzero basic or purchase metric and every referenced missing campaign',()=>{
+ for(const f of ['amount_spent','impressions','clicks','reach','frequency','link_click','omni_purchase','omni_purchase_values','offsite_conversion_fb_pixel_purchase','offsite_conversion_fb_pixel_purchase_values']){
+  const c=orphanCapture(),row=c.levels.adset[1];
+  if(f==='amount_spent'||f.endsWith('_values'))row[f].value='0.01';else row[f]='1';
+  assert.throws(()=>selectMetaMcpDay(c),e=>e.diagnosticCode==='ADSET_MEMBERSHIP');
+ }
+ const c=orphanCapture();c.levels.ad.push({...structuredClone(c.levels.ad[0]),id:'7',adset_id:'8',campaign_id:'9',campaign_name:'ABSENT_CAMPAIGN'});
+ assert.throws(()=>selectMetaMcpDay(c),e=>e.diagnosticCode==='PARENT_IDENTITY');
+ const invalid=orphanCapture();invalid.missingParentIds.campaign=[];
+ assert.throws(()=>selectMetaMcpDay(invalid),e=>e.diagnosticCode==='CAPTURE_INVALID');
 });

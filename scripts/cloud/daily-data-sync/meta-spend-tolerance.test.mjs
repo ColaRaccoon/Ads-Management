@@ -8,7 +8,9 @@ import {normalizeMetaMcpPurchaseSnapshot} from '../../../apps/api/src/daily-sync
 import {metaSpendHierarchyEvidence,validMetaSpendReconciliation} from '../../../apps/api/src/domain/meta-spend-reconciliation.ts';
 import {validCurrentMetadata} from '../../../apps/api/src/domain/meta-current-metadata.ts';
 import {CanonicalApiWriterService} from '../../../apps/api/src/daily-sync/canonical-api-writer.service.ts';
-import {getMetaFailureEvidence} from '../../../apps/api/src/daily-sync/meta-failure-evidence.ts';
+import {createRequire} from 'node:module';
+// Match the API's CommonJS instance: evidence is held in a module-local WeakMap.
+const {getMetaFailureEvidence}=createRequire(import.meta.url)('../../../apps/api/src/daily-sync/meta-failure-evidence.ts');
 
 function capture(delta='0'){
  const c=metaPurchaseWire();

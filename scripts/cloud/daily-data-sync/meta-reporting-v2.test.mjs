@@ -31,6 +31,21 @@ function normalize({ wire, catalog }) {
   return normalizeMetaMcpPurchaseSnapshot(wire, { version: 1, transport: 'META_ADS_MCP', purchaseProof: createMetaMcpPurchaseResidualProof(wire, catalog) }, catalog);
 }
 
+test('V4 orphan metadata exclusion preserves active spend and refuses positive report measurements',()=>{
+ const input=fixture('REPORTING_V4'),orphan=structuredClone(input.wire.levels.adset[0]);
+ Object.assign(orphan,{id:'888',campaign_id:'999',campaign_name:'ABSENT_CAMPAIGN'});
+ for(const f of ['impressions','clicks','reach','frequency','link_click','omni_purchase','offsite_conversion_fb_pixel_purchase',...metaReportingFields(false,'REPORTING_V4').map(k=>META_REPORTING_FIELDS[k])])orphan[f]='0';
+ for(const f of ['amount_spent','omni_purchase_values','offsite_conversion_fb_pixel_purchase_values'])orphan[f].value='0';
+ input.wire.levels.adset.push(orphan);input.wire.missingParentIds.campaign=['999'];
+ const before=JSON.stringify(input.wire),result=normalize(input);
+ assert.equal(result.ads.length,1);assert.equal(result.adsets.length,1);assert.equal(result.ads[0].spendUsd,'10.0000');
+ assert.equal(result.adsets[0].spendUsd,'10.0000');assert.equal(JSON.stringify(input.wire),before);
+ for(const key of metaReportingFields(false,'REPORTING_V4')){
+  const changed=structuredClone(input);changed.wire.levels.adset[1][META_REPORTING_FIELDS[key]]='1';
+  assert.throws(()=>normalize(changed),e=>e.diagnosticCode==='ADSET_MEMBERSHIP');
+ }
+});
+
 test('V2 preserves source counts, source-default context and purchase reconciliation; old V1 captures remain readable', () => {
   const input = fixture(), original = JSON.stringify(input.wire), snapshot = normalize(input);
   const ad = snapshot.ads[0];
