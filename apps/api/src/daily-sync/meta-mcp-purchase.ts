@@ -115,8 +115,8 @@ function derive(capture:unknown,catalog:unknown){
  }
  const reconciliation=metaPurchaseHierarchyEvidence({...wire.levels,adset:selected.selectedAdsets,
   ad:wire.levels.ad.map(row=>row[COUNT]===null?{...row,[COUNT]:"0"}:row)},wire.day);
- if(reconciliation.maxAbsoluteDifference>1){
-  const error=metaReconciliationFailure("PURCHASE_TOTALS");attachMetaCheck(error,{condition:"PURCHASE_DAILY_LIMIT",level:"ad_account",metric:COUNT,expected:"1",observed:String(reconciliation.maxAbsoluteDifference),delta:String(reconciliation.maxAbsoluteDifference-1)});throw error;
+ if(reconciliation.maxAbsoluteDifference>2){
+  const error=metaReconciliationFailure("PURCHASE_TOTALS");attachMetaCheck(error,{condition:"PURCHASE_DAILY_LIMIT",level:"ad_account",metric:COUNT,expected:"2",observed:String(reconciliation.maxAbsoluteDifference),delta:String(reconciliation.maxAbsoluteDifference-2)});throw error;
  }
  parentProof.sort((a,b)=>String(a.level).localeCompare(String(b.level))||String(a.id).localeCompare(String(b.id)));
  return {version:1 as const,status:"DERIVED_PURCHASE_ZERO_RESIDUAL" as const,rawCaptureFingerprint:selected.selection.rawCaptureFingerprint,catalogSemanticFingerprint,accountId:wire.accountId,day:wire.day,targetIds:targets.map(r=>r.id as string).sort(),parentProof,premises:META_MCP_PURCHASE_PREMISES,rawNullsPreserved:true as const,providerRequests:0 as const,...(reconciliation.maxAbsoluteDifference?{purchaseCountReconciliation:reconciliation}:{}),...(selected.selection.nullBasicParentProjection?{nullBasicParentProjection:selected.selection.nullBasicParentProjection}:{}),...(parents.targets.length?{derivedParentTargets:parents.targets}:{})};

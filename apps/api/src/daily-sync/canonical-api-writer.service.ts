@@ -159,6 +159,7 @@ export class CanonicalApiWriterService {
         !input.ads.reduce((s,r)=>s.plus(r.purchaseValueUsd!),new Prisma.Decimal(0)).eq(purchaseEvidence.adPurchaseValueUsd)||
         !input.adsets.reduce((s,r)=>s.plus(r.purchaseValueUsd!),new Prisma.Decimal(0)).eq(purchaseEvidence.selectedAdsetPurchaseValueUsd)||
         input.ads.filter(r=>r.currentMetadata?.sourceContext?.rawPurchaseNull===true).length!==purchaseEvidence.derivedZeroAdCount)invalid("Provider purchase rows differ from their complete-day evidence.");
+      if(input.adsets.some(parent=>Math.abs(input.ads.filter(r=>r.adsetId===parent.adsetId).reduce((n,r)=>n+r.purchaseCount!,0)-parent.purchaseCount!)>1))invalid("Provider purchase entity difference exceeds one.");
       const purchaseL1=input.adsets.reduce((s,parent)=>s+Math.abs(input.ads.filter(r=>r.adsetId===parent.adsetId).reduce((n,r)=>n+r.purchaseCount!,0)-parent.purchaseCount!),0);
       if(purchaseReconciliation?(!validMetaPurchaseReconciliation(purchaseReconciliation)||purchaseReconciliation.day!==day||purchaseL1!==purchaseReconciliation.absoluteDifferences.adToAdset):purchaseL1!==0)invalid("Provider purchase parent count does not reconcile.");
     }
