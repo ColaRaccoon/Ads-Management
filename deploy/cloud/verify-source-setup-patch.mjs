@@ -49,7 +49,7 @@ if (profile === 'reporting') {
   for (const name of ['daily-sync/canonical-api-writer.service.js', 'daily-sync/meta-mcp-ads.client.js',
     'daily-sync/meta-sync-runner.service.js', 'daily-sync/meta-failure-diagnostic.js',
     'daily-sync/meta-failure-evidence.js', 'domain/meta-spend-reconciliation.js',
-    // User-approved daily purchase L1 limit of one; source counts and warnings retained.
+    // User-approved daily purchase L1 limit of two; source counts and warnings retained.
     'domain/meta-purchase-reconciliation.js',
     'daily-sync/meta-mcp-residual-proof.js',
     'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',

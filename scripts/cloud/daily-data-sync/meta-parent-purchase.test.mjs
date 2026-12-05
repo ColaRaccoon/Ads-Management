@@ -124,7 +124,7 @@ test('daily purchase tolerance preserves 29/30 source counts, raw capture and re
   const e=result.ads[0].currentMetadata.sourceContext.purchaseMeasurement.purchaseCountReconciliation;
   assert.equal(e.maxAbsoluteDifference,1);assert.equal(e.absoluteDifferences.adToAdset,1);assert.equal(e.countsAllocated,false);
   assert.equal(validCurrentMetadata(result.ads[0].currentMetadata),true);
-  const forged=structuredClone(result.ads[0].currentMetadata);forged.sourceContext.purchaseMeasurement.purchaseCountReconciliation.limit=2;
+  const forged=structuredClone(result.ads[0].currentMetadata);forged.sourceContext.purchaseMeasurement.purchaseCountReconciliation.limit=3;
   assert.equal(validCurrentMetadata(forged),false);
  }
 });
@@ -135,14 +135,14 @@ test('one-count tolerance cannot fabricate a null zero; independent exact ancest
  const p=proof(c),result=normalize(c,p);assert.equal(result.ads[0].purchaseCount,0);assert.equal(result.adsets[0].purchaseCount,1);
  assert.equal(p.parentProof.find(p=>p.level==='adset').residualCount,'1');
 });
-test('day-wide L1 budget rejects cancellation and cumulative one-count differences',()=>{
- for(const second of [29,31]){
-  const c=hierarchy();for(const level of ['ad','adset','campaign','ad_account'])setPurchase(c.levels[level][0],30);
-  c.levels.adset.push({...structuredClone(c.levels.adset[0]),id:'4',name:'SECOND_SET'});
-  c.levels.ad.push({...structuredClone(c.levels.ad[0]),id:'5',adset_id:'4',adset_name:'SECOND_SET'});
-  setPurchase(c.levels.campaign[0],60);setPurchase(c.levels.ad_account[0],60);
-  setPurchase(c.levels.adset[0],29);setPurchase(c.levels.adset[1],second);
-  assert.throws(()=>proof(c));
+test('two one-count discrepancies pass, while accumulation and cancellation above the day-wide budget fail',()=>{
+ for(const deltas of [[-1,1],[-1,-1,1],[-1,-1,1,1]]){
+  const c=hierarchy(),set=c.levels.adset[0],ad=c.levels.ad[0];
+  c.levels.adset=deltas.map((delta,i)=>{const row={...structuredClone(set),id:String(20+i),name:'SET_'+i};setPurchase(row,30+delta);return row});
+  c.levels.ad=deltas.map((_,i)=>{const row={...structuredClone(ad),id:String(40+i),adset_id:String(20+i),adset_name:'SET_'+i};setPurchase(row,30);return row});
+  setPurchase(c.levels.campaign[0],30*deltas.length);setPurchase(c.levels.ad_account[0],30*deltas.length);
+  if(deltas.length===2){const n=normalize(c);assert.equal(n.ads[0].currentMetadata.sourceContext.purchaseMeasurement.purchaseCountReconciliation.maxAbsoluteDifference,2);assert.deepEqual(n.adsets.map(r=>r.purchaseCount),[29,31]);}
+  else assert.throws(()=>proof(c),error=>{assert.equal(getMetaFailureEvidence(error).check.condition,'PURCHASE_DAILY_LIMIT');return true});
  }
 });
 
