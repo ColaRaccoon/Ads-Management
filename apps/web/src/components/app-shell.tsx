@@ -42,7 +42,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
   {
     label: "자사몰",
     items: [
-      { href: "/storefront", label: "자사몰 통합", icon: Home, requiredPermission: "data.read" },
+      { href: "/storefront", label: "데이터 수동 수집", icon: History, requiredPermission: "data.read" },
       { href: influencerResource, label: "인플루언서 성과측정", icon: Users, requiredPermission: "data.read" },
       { href: "/dashboard", label: "Meta Dashboard", icon: Home, requiredPermission: "data.read" },
       { href: "/uploads", label: "자사몰 데이터 업로드", icon: Upload, requiredPermission: "data.read" },
