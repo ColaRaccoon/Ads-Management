@@ -22,7 +22,7 @@ export type GoogleDaySnapshot = {
   currencyCode: string; timeZone: string; requestId: string | null;
 };
 type SearchPage = { results?: unknown[]; nextPageToken?: unknown; requestId?: unknown };
-type TokenProvider = { getAccessToken(): Promise<string | null | undefined> };
+type TokenProvider = { getAccessToken(customerId?: string): Promise<string | null | undefined>; reset?(customerId: string): void };
 
 function int64(value: unknown): bigint {
   // Protobuf JSON omits scalar fields at their zero default.
@@ -99,6 +99,18 @@ export class GoogleAdsClient {
   private readonly auth: TokenProvider;
   constructor(auth?: TokenProvider, private readonly request: typeof fetch = fetch) {
     this.auth = auth ?? new GoogleAuth({ scopes: [ADS_SCOPE] });
+  }
+
+  async verifyAuthentication(customerId: string, renew = false) {
+    if (renew) this.auth.reset?.(customerId);
+    const loginCustomerId = process.env.DAILY_SYNC_GOOGLE_LOGIN_CUSTOMER_ID ?? null;
+    if (!/^\d{1,20}$/.test(customerId) || (loginCustomerId && !/^\d{1,20}$/.test(loginCustomerId)))
+      throw new ProviderFailure("ACCOUNT_SCOPE_MISMATCH", false);
+    const result = await this.searchAll({ customerId, loginCustomerId, deadlineAt: Date.now() + 20000 }, ACCOUNT_QUERY);
+    if (result.rows.length !== 1) throw new ProviderFailure("ACCOUNT_SCOPE_MISMATCH", false);
+    const customer = object(object(result.rows[0]).customer);
+    if (customer.id !== customerId) throw new ProviderFailure("ACCOUNT_SCOPE_MISMATCH", false);
+    return { currencyCode: text(customer.currencyCode, 3), timeZone: text(customer.timeZone, 128) };
   }
 
   async fetchDay(input: {
@@ -250,7 +262,7 @@ export class GoogleAdsClient {
     const collected = await collectBoundedPages(SourceDataKind.GOOGLE_CAMPAIGN, async (cursor) => {
       const page = await boundedProviderRequest(async (signal) => {
         let token: string | null | undefined;
-        try { token = await this.auth.getAccessToken(); }
+        try { token = await this.auth.getAccessToken(input.customerId); }
         catch { throw new ProviderFailure("PROVIDER_AUTH_REQUIRED", false,
           null, null, "GOOGLE_AUTH_REFRESH_FAILED"); }
         if (!token) throw new ProviderFailure("PROVIDER_AUTH_REQUIRED", false,

@@ -33,6 +33,7 @@ const summary = { from: "2026-12-09", to: "2026-12-10", asOf: "2026-12-10T20:00:
 const mutations = [], unexpected = [], errors = [];
 let permissions = ["data.read", "imports.manage", "settings.manage"];
 let failExecution = false;
+let failAuthentication = false;
 const browser = await chromium.launch({ headless: true, channel: "msedge" });
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
@@ -44,6 +45,14 @@ try {
     const json = (value, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
     if (path === "/auth/me") return json({ user: { id: "synthetic", username: "synthetic", email: null, name: "화면 검증", role: "USER", isActive: true, inviteStatus: "ACTIVE" }, permissions, authorizationVersion: "v1" });
     if (path === "/storefront/summary") return json(summary);
+    if (/\/source-connections\/.+\/authentication$/.test(path)) return json({ state: "READY",
+      expiresAt: null, collectionCutoffAt: null, expiryKind: "UNKNOWN", canRefresh: !path.includes(connections[1].id),
+      canReconnect: path.includes(connections[0].id), reconnectHelp: "관리자 로그인 연결 설정 필요", checkedAt: null });
+    if (/\/source-connections\/.+\/authentication\/refresh$/.test(path)) {
+      mutations.push({ path, body: request.postDataJSON() });
+      if (failAuthentication) return json({ code: "PROVIDER_AUTH_REQUIRED" }, 400);
+      return json({ state: "READY", message: "인증을 갱신하고 확인했습니다." });
+    }
     if (path === "/source-coverage/schedule-warnings") return json({ items: [], history: [], automaticBackfill: false });
     if (/\/storefront\/connections\/.+\/runs$/.test(path)) return json({ items: [{ id: "old-run", fromDate: "2026-12-10", toDate: "2026-12-10", status: "FAILED", trigger: "SCHEDULED", startedAt: "2026-12-10T20:00:00Z", finishedAt: "2026-12-10T20:01:00Z", safeErrorCode: "PROVIDER_UNAVAILABLE" }], nextPage: null });
     if (path === "/sync-runs") { mutations.push({ path, body: request.postDataJSON() }); return json({ id: "synthetic-run" }, 202); }
@@ -98,6 +107,17 @@ try {
   await status.getByText("필터에 해당하는 수집 자료가 없습니다.").waitFor();
   await status.getByRole("button", { name: "필터 초기화" }).click();
   assert.equal(await status.locator("tbody tr").count(), 6);
+  const google = page.getByRole("article", { name: "Google 연결", exact: true });
+  await google.getByRole("button", { name: "인증 갱신", exact: true }).click();
+  await google.getByText("인증을 갱신하고 확인했습니다.", { exact: true }).waitFor();
+  assert.deepEqual(mutations.at(-1), { path: `/source-connections/${connections[2].id}/authentication/refresh`,
+    body: { expectedUpdatedAt: connections[2].updatedAt } });
+  failAuthentication = true;
+  await google.getByRole("button", { name: "인증 갱신", exact: true }).click();
+  await google.getByRole("alert").waitFor();
+  await google.getByText("관리자 로그인 연결 설정 필요", { exact: true }).waitFor();
+  assert.equal(await meta.getByRole("button", { name: "인증 갱신", exact: true }).count(), 0);
+  assert.equal(await meta.getByRole("button", { name: "인증 확인", exact: true }).count(), 1);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => scrollTo(0, 0));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "No mobile page overflow");
@@ -107,6 +127,8 @@ try {
   await page.getByText("수동 동기화·실행 이력은 가져오기 관리 권한이 필요합니다.").waitFor();
   assert.equal(await page.getByRole("button", { name: "이 하루 동기화", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "수집 중지", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "인증 갱신", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "다시 연결", exact: true }).count(), 0);
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
   console.log(JSON.stringify({ status: "PASS", screenshots: output, checks: ["1440/1366 desktop density", "390 mobile overflow", "explicit day required", "missing-day selection", "manual recovery request", "history", "failure feedback", "coverage filters", "read-only permissions"], realCollectionRequests: 0 }));

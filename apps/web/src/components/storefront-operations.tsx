@@ -6,6 +6,7 @@ import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { STOREFRONT_QUERY_OPTIONS, storefrontError, storefrontLabel, storefrontTime, storefrontToday } from "@/lib/storefront-display";
 import { StorefrontConnection, StorefrontCoverage, StorefrontRun } from "@/types/storefront";
 import { DataTable } from "./data-table";
+import { StorefrontAuthentication } from "./storefront-authentication";
 
 type Cafe24ActivationReview = {
   connectionId: string; day: string; snapshotDigest: string;
@@ -152,12 +153,13 @@ export function ConnectionOperations({ connection, canManageImports, canManageSe
       }}>연결 상태 확인</button>
       <button type="button" className="button" disabled={pending} onClick={() => toggle.mutate()}>{connection.enabled ? "수집 중지" : "수집 재개"}</button>
       {connection.provider === "CAFE24" && connection.reconnectRequired ? <button type="button" className="button" disabled={pending} onClick={() => reconnect.mutate()}>Cafe24 재연결</button> : null}
-      {connection.provider !== "CAFE24" && connection.reconnectRequired ? <span>새 인증의 확인·등록은 연결 담당자에게 요청하세요.</span> : null}
+      {connection.provider !== "CAFE24" && connection.reconnectRequired ? <span>아래 인증 관리에서 갱신하거나 다시 연결하세요.</span> : null}
           </div> : <p>연결 변경은 설정 관리 권한이 필요합니다.</p>}
           </div>
         </details>
       </div>
     </div>
+    <StorefrontAuthentication connection={connection} canManage={canManageSettings} onRefresh={onRefresh} />
     {connection.latestAttempt?.safeErrorCode ? <p className="collection-inline-message" role="status">{storefrontLabel(connection.latestAttempt.safeErrorCode)}</p> : null}
     {connection.provider === "CAFE24" && canManageSettings && canManageImports ? <details className="collection-activation"><summary>Cafe24 수집 자료 적용</summary><p>선택 날짜: {day || "수동 수집 날짜를 먼저 선택하세요."}</p>
       <button type="button" className="button" disabled={!validDay || pending} onClick={() => {

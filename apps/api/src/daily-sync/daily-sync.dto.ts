@@ -5,6 +5,17 @@ import { IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, M
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
+export class AuthenticationRefreshInput {
+  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  expectedUpdatedAt!: string;
+}
+
+export class ProviderOauthCompleteInput {
+  @IsIn(["META", "GOOGLE"]) provider!: string;
+  @IsString() @MaxLength(2048) state!: string;
+  @IsString() @MaxLength(4096) code!: string;
+}
+
 export class ConnectionInput {
   @IsEnum(SourceProvider) provider!: SourceProvider;
   @IsString() @Matches(KEY) externalAccountId!: string;

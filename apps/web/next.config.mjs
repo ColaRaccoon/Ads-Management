@@ -38,6 +38,10 @@ const nextConfig = {
         process.env.NODE_ENV === "production",
         process.env.HSTS_ENABLED === "true"
       )
+    }, {
+      source: "/storefront/oauth/:provider",
+      headers: [{ key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Cache-Control", value: "no-store" }]
     }];
   }
 };

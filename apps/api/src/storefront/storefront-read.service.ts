@@ -271,7 +271,8 @@ export class StorefrontReadService {
         return { id: c.id, provider: c.provider, displayName: c.displayName, externalAccountId: c.externalAccountId,
           currencyCode: c.currencyCode, timeZone: c.timeZone, accessState: c.accessState, enabled: c.enabled,
           updatedAt: c.updatedAt.toISOString(), credentialExpiresAt: iso(c.credentialExpiresAt),
-          reconnectRequired: c.accessState !== "READY" || !c.credentialRef || !!c.credentialExpiresAt && c.credentialExpiresAt.getTime() <= Date.now(),
+          reconnectRequired: c.accessState !== "READY" || !c.credentialRef || !!c.credentialExpiresAt &&
+            c.credentialExpiresAt.getTime() - (c.provider === "META" ? 7 * 86400000 : 0) <= Date.now(),
           cadenceDays: daily ? 1 : 7,
           ...(googleOffsets.length ? { dailyCollectionOffsets: googleOffsets } : {}),
           ...(metaDaily ? { weeklyRecheckCadenceDays: 7 } : {}), latestAttempt: run ? { id: run.id, status: run.status,
