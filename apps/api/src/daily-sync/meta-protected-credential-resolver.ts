@@ -77,7 +77,8 @@ export class ProtectedFileMetaCredentialResolver extends MetaCredentialResolver 
   constructor(private readonly directory: string, private readonly encodedKey: string,
     private readonly request: typeof fetch = fetch) { super(); }
 
-  async resolve(input: MetaCredentialRequest, signal: AbortSignal): Promise<MetaResolvedCredential> {
+  /** Only authentication renewal may read material without the collection expiry gate. */
+  async readMaterial(input: MetaCredentialRequest, signal: AbortSignal): Promise<Material> {
     input = Object.freeze({ credentialRef: input.credentialRef, connectionId: input.connectionId,
       accountId: input.accountId, transport: input.transport, authClass: input.authClass,
       expectedUserId: input.expectedUserId });
@@ -116,6 +117,22 @@ export class ProtectedFileMetaCredentialResolver extends MetaCredentialResolver 
       plain = Buffer.concat([decipher.update(decoded(envelope.ciphertext)), decipher.final()]);
       const secret = material(JSON.parse(plain.toString("utf8")), input);
       if (signal.aborted) syncError("PROVIDER_AUTH_REQUIRED");
+      return secret;
+    } catch { return syncError("PROVIDER_AUTH_REQUIRED"); }
+    finally { key?.fill(0); plain?.fill(0); }
+  }
+
+  async resolve(input: MetaCredentialRequest, signal: AbortSignal): Promise<MetaResolvedCredential> {
+    return this.validateMaterial(input, await this.readMaterial(input, signal), signal);
+  }
+
+  async validateMaterial(input: MetaCredentialRequest, value: Material,
+    signal: AbortSignal): Promise<MetaResolvedCredential> {
+    try {
+      aad(input);
+      const identity = credentialIdentity(input);
+      const secret = material(value, input);
+      if (signal.aborted) syncError("PROVIDER_AUTH_REQUIRED");
       const debug = await this.get("debug_token", secret.inspectorToken,
         new URLSearchParams({ input_token: secret.token }), signal);
       const data = debug.data as Record<string, unknown> | null;
@@ -147,7 +164,6 @@ export class ProtectedFileMetaCredentialResolver extends MetaCredentialResolver 
         expiresAt: new Date(Math.min(expiry, typeof dataExpiry === "number" && dataExpiry > 0
           ? dataExpiry : expiry) * 1000) };
     } catch { return syncError("PROVIDER_AUTH_REQUIRED"); }
-    finally { key?.fill(0); plain?.fill(0); }
   }
 
   private async get(path: string, accessToken: string, params: URLSearchParams, signal: AbortSignal) {

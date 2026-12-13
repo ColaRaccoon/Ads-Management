@@ -20,22 +20,26 @@ import { MetaSyncRunnerService } from "./meta-sync-runner.service";
 import { MetaCredentialBindingService } from "./meta-credential-binding.service";
 import { MetaConnectionVerifierService } from "./meta-connection-verifier.service";
 import { MetaCredentialResolver, configuredMetaTransport } from "./meta-credential-resolver";
-import { configuredMetaCredentialResolver } from "./meta-protected-credential-resolver";
 import { Cafe24OauthService } from "./cafe24-oauth.service";
 import { Cafe24OrdersClient } from "./cafe24-orders.client";
 import { PrismaService } from "../common/prisma.service";
 import { Cafe24SyncRunnerService } from "./cafe24-sync-runner.service";
 import { ScheduledSyncService } from "./scheduled-sync.service";
 import { syncError } from "./sync-contract";
+import { ConnectionAuthService } from "./connection-auth.service";
+import { ProviderCredentialStore } from "./provider-credential-store";
+import { ProviderOauthService } from "./provider-oauth.service";
+import { StoredGoogleTokenProvider, StoredMetaCredentialResolver } from "./stored-provider-auth";
 
 @Module({
   imports: [MappingsModule, ExchangeRatesModule],
   controllers: [SourceConnectionsController, SyncRunsController, SourceCoverageController, DailySyncMachineController,
     Cafe24ConnectionController, Cafe24OauthCallbackController],
-  providers: [SourceConnectionsService, SyncFoundationService, ScheduledSyncService, CredentialVault,
+  providers: [SourceConnectionsService, ConnectionAuthService, ProviderCredentialStore, ProviderOauthService, SyncFoundationService, ScheduledSyncService, CredentialVault,
     MetaEntityWriterService, MetaMetricVersionService, CanonicalApiWriterService,
     Cafe24CanonicalWriterService,
-    { provide: GoogleAdsClient, useFactory: () => new GoogleAdsClient() },
+    { provide: GoogleAdsClient, useFactory: (prisma: PrismaService, store: ProviderCredentialStore) =>
+      new GoogleAdsClient(new StoredGoogleTokenProvider(prisma, store)), inject: [PrismaService, ProviderCredentialStore] },
     GoogleCanonicalWriterService, GoogleSyncRunnerService, GoogleConnectionVerifierService,
     { provide: MetaAdsClient, useFactory: () => new MetaAdsClient() },
     { provide: MetaDayReader, useFactory: (graph: MetaAdsClient): MetaDayReader => {
@@ -53,7 +57,7 @@ import { syncError } from "./sync-contract";
       };
     }, inject: [MetaAdsClient] },
     MetaSyncRunnerService, MetaCredentialBindingService, MetaConnectionVerifierService,
-    { provide: MetaCredentialResolver, useFactory: () => configuredMetaCredentialResolver() },
+    { provide: MetaCredentialResolver, useFactory: (store: ProviderCredentialStore) => new StoredMetaCredentialResolver(store), inject: [ProviderCredentialStore] },
     Cafe24SyncRunnerService,
     { provide: Cafe24OauthService,
       useFactory: (prisma: PrismaService, vault: CredentialVault) =>

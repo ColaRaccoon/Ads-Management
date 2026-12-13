@@ -23,6 +23,9 @@ import {bootstrapCafe24Scheduled,cafe24ScheduledBootstrapPreview} from "./cafe24
 import { cafe24ManualActivationPreview, cafe24ManualPreparationPreview, prepareCafe24ManualConnection } from "./cafe24-manual-preparation";
 import { ExchangeRatesService } from "../exchange-rates/exchange-rates.service";
 import { assertGoogleMetaRunScope } from "./provider-run-scope";
+import { ConnectionAuthService } from "./connection-auth.service";
+import { AuthenticationRefreshInput, ProviderOauthCompleteInput } from "./daily-sync.dto";
+import { ProviderOauthService } from "./provider-oauth.service";
 
 @Controller("source-connections")
 export class SourceConnectionsController {
@@ -30,7 +33,42 @@ export class SourceConnectionsController {
     private readonly googleVerifier: GoogleConnectionVerifierService,
     private readonly metaCredential: MetaCredentialBindingService,
     private readonly metaVerifier: MetaConnectionVerifierService,
-    private readonly prisma: PrismaService) {}
+    private readonly prisma: PrismaService,
+    private readonly authentication: ConnectionAuthService,
+    private readonly providerOauth: ProviderOauthService) {}
+
+  @Post(":id/authentication/authorize")
+  @RequirePermissions("settings.manage")
+  beginProviderAuthorization(@Param() params: IdParam, @Body() input: AuthenticationRefreshInput,
+    @CurrentUser() actor: AuthenticatedUser, @Res({ passthrough: true }) response: Response) {
+    response.setHeader("Cache-Control", "no-store");
+    return this.providerOauth.begin(params.id, actor, input.expectedUpdatedAt);
+  }
+
+  @Post("authentication/complete")
+  @RequirePermissions("settings.manage")
+  @HeavyOperation()
+  completeProviderAuthorization(@Body() input: ProviderOauthCompleteInput,
+    @CurrentUser() actor: AuthenticatedUser, @Res({ passthrough: true }) response: Response) {
+    response.setHeader("Cache-Control", "no-store");
+    return this.providerOauth.complete(input, actor);
+  }
+
+  @Get(":id/authentication")
+  @RequirePermissions("data.read")
+  authenticationStatus(@Param() params: IdParam, @Res({ passthrough: true }) response: Response) {
+    response.setHeader("Cache-Control", "no-store");
+    return this.authentication.status(params.id);
+  }
+
+  @Post(":id/authentication/refresh")
+  @RequirePermissions("settings.manage")
+  @HeavyOperation()
+  refreshAuthentication(@Param() params: IdParam, @Body() input: AuthenticationRefreshInput,
+    @CurrentUser() actor: AuthenticatedUser, @Res({ passthrough: true }) response: Response) {
+    response.setHeader("Cache-Control", "no-store");
+    return this.authentication.refresh(params.id, actor.id, input.expectedUpdatedAt);
+  }
 
   @Get(":id/cafe24-preparation")
   @RequirePermissions("settings.manage")

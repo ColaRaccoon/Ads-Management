@@ -131,7 +131,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <strong>운영 대시보드</strong>
           </div>
           <Suspense fallback={<div className="toolbar" />}>
-            {pathname === "/products/performance" || pathname === "/storefront/influencers" ? null : pathname.startsWith("/google/") ? <GoogleDateRangePicker /> : <DateRangePicker />}
+            {pathname === "/products/performance" || pathname === "/storefront/influencers" || pathname.startsWith("/storefront/oauth/") ? null : pathname.startsWith("/google/") ? <GoogleDateRangePicker /> : <DateRangePicker />}
           </Suspense>
           <div className="account-toolbar">
             <div className="account-summary">

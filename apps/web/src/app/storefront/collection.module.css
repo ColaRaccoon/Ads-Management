@@ -18,6 +18,9 @@
 .workspace :global(.collection-summary strong) { margin-left: 5px; font-variant-numeric: tabular-nums; }
 .workspace :global(.collection-summary > .muted) { margin-left: auto; }
 .workspace :global(.collection-attention) { color: #9a4512; }
+.workspace :global(.collection-authentication) { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; border-top: 1px dashed var(--line); margin-top: 7px; padding-top: 6px; font-size: 11px; }
+.workspace :global(.collection-authentication p) { flex-basis: 100%; margin: 0; }
+.workspace :global(.collection-authentication .collection-date-actions) { margin-left: auto; }
 .workspace :global(.collection-section-heading) { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .workspace :global(.collection-section-heading h2) { margin: 0; font-size: 14px; }
 .workspace :global(.collection-note) { margin: 6px 0 8px; color: var(--muted); }

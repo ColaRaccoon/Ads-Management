@@ -146,6 +146,22 @@ export class Cafe24OauthService {
     return this.refreshClaim(connectionId, mallId, shopKey, claim, null);
   }
 
+  /** Manual renewal uses the same single-owner rotation as scheduled collection. */
+  async refreshConnection(connectionId: string, actorUserId: string, expectedUpdatedAt: string) {
+    assertEnabled();
+    const connection = await this.prisma.sourceConnection.findUnique({ where: { id: connectionId } });
+    if (!connection || connection.provider !== "CAFE24" || connection.accessState === "BLOCKED" ||
+        connection.updatedAt.toISOString() !== expectedUpdatedAt ||
+        !accountAllowlist().has(accountKey("CAFE24", connection.externalAccountId, connection.shopKey)))
+      syncError("ACCOUNT_SCOPE_MISMATCH");
+    if (!connection.credentialExpiresAt || connection.credentialExpiresAt <= new Date())
+      syncError("PROVIDER_AUTH_REQUIRED");
+    const claim = await this.vault.claimCafe24Refresh(connectionId);
+    if (!claim) syncError("LEASE_LOST");
+    await this.refreshClaim(connectionId, connection.externalAccountId, connection.shopKey, claim, actorUserId);
+    return { refreshed: true };
+  }
+
   /** A guarded retry of an existing refresh credential, never a forced READY. */
   async recoverConnection(connectionId: string, input: {
     expectedUpdatedAt: string; expectedRefreshRevision: number;
