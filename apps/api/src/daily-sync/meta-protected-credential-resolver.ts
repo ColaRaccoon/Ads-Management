@@ -142,13 +142,13 @@ export class ProtectedFileMetaCredentialResolver extends MetaCredentialResolver 
           typeof data.user_id !== "string" || !/^\d{1,30}$/.test(data.user_id) ||
           (identity.authClass === "USER" && data.user_id !== input.expectedUserId) ||
           typeof expiry !== "number" || !Number.isSafeInteger(expiry) ||
-          expiry <= Date.now() / 1000 + 7 * 86_400 || expiry > 253_402_300_799)
+          expiry <= Date.now() / 1000 || expiry > 253_402_300_799)
         syncError("PROVIDER_AUTH_REQUIRED");
       // A positive data-access expiry is an additional limit, not a token-expiry substitute.
       const dataExpiry = data.data_access_expires_at;
       if (dataExpiry !== undefined && (typeof dataExpiry !== "number" ||
           !Number.isSafeInteger(dataExpiry) || dataExpiry < 0 ||
-          (dataExpiry > 0 && dataExpiry <= Date.now() / 1000 + 7 * 86_400)))
+          (dataExpiry > 0 && dataExpiry <= Date.now() / 1000)))
         syncError("PROVIDER_AUTH_REQUIRED");
       const me = await this.get("me", secret.token, new URLSearchParams({ fields: "id" }), signal);
       const account = await this.get(`act_${input.accountId}`, secret.token,

@@ -197,7 +197,7 @@ export function assertCafe24RawAllItemsV1Evidence(day: string,
   env: NodeJS.ProcessEnv = process.env, now = new Date()) {
   if (day >= accountToday("Asia/Seoul", now)) syncError("FIELD_UNSUPPORTED");
   if (env.DAILY_SYNC_CAFE24_RAW_ALL_ITEMS_V1_VERIFIED !== "true" ||
-      !recentCafe24EvidenceDate(env.DAILY_SYNC_CAFE24_RAW_ALL_ITEMS_V1_VERIFIED_AT, now))
+      !validCafe24EvidenceDate(env.DAILY_SYNC_CAFE24_RAW_ALL_ITEMS_V1_VERIFIED_AT, now))
     syncError("FIELD_UNSUPPORTED");
 }
 
@@ -229,7 +229,7 @@ export function cafe24PaymentMethodCsvMap(env: NodeJS.ProcessEnv = process.env,
   const raw = env.DAILY_SYNC_CAFE24_PAYMENT_METHOD_CSV_MAP;
   const verifiedAt = env.DAILY_SYNC_CAFE24_PAYMENT_METHOD_MAP_VERIFIED_AT;
   if (!raw && !verifiedAt) return null;
-  if (!raw || !recentCafe24EvidenceDate(verifiedAt, now)) syncError("FIELD_UNSUPPORTED");
+  if (!raw || !validCafe24EvidenceDate(verifiedAt, now)) syncError("FIELD_UNSUPPORTED");
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { syncError("FIELD_UNSUPPORTED"); }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
@@ -250,13 +250,12 @@ export function cafe24PaymentMethodCsvMap(env: NodeJS.ProcessEnv = process.env,
   return result;
 }
 
-function recentCafe24EvidenceDate(value: string | undefined, now: Date) {
+function validCafe24EvidenceDate(value: string | undefined, now: Date) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul",
     year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  const oldest = new Date(`${today}T00:00:00.000Z`);
-  oldest.setUTCDate(oldest.getUTCDate() - 30);
+  // Confirmation remains valid until configuration changes or approval is withdrawn.
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value &&
-    value <= today && value >= oldest.toISOString().slice(0, 10);
+    value <= today;
 }

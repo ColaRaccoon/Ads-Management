@@ -12,13 +12,12 @@ export function authenticationStatus(connection: {
   provider: string; accessState: string; credentialExpiresAt: Date | null;
 }, now = Date.now()) {
   const expires = connection.credentialExpiresAt?.getTime() ?? null;
-  const cutoff = expires === null ? null : expires - (connection.provider === "META" ? 7 * 86400000 : 0);
   const state = connection.accessState === "BLOCKED" ? "BLOCKED" :
-    connection.accessState === "REAUTH_REQUIRED" || (cutoff !== null && cutoff <= now) ? "REAUTH_REQUIRED" :
+    connection.accessState === "REAUTH_REQUIRED" || (expires !== null && expires <= now) ? "REAUTH_REQUIRED" :
     expires !== null && expires <= now + 14 * 86400000 ? "EXPIRING" :
     connection.accessState === "READY" ? "READY" : "UNVERIFIED";
   return { state, expiresAt: connection.credentialExpiresAt?.toISOString() ?? null,
-    collectionCutoffAt: cutoff === null ? null : new Date(cutoff).toISOString(),
+    collectionCutoffAt: connection.credentialExpiresAt?.toISOString() ?? null,
     expiryKind: connection.provider === "CAFE24" ? "REFRESH_TOKEN" : connection.provider === "META" ? "ACCESS_TOKEN" : "UNKNOWN",
     canRefresh: state !== "BLOCKED" && (connection.provider === "GOOGLE" ||
       connection.provider === "CAFE24" && expires !== null && expires > now),

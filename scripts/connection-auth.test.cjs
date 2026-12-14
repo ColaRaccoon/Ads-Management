@@ -8,10 +8,11 @@ const now = Date.parse('2026-12-11T01:00:00Z');
 const row = { id: 'connection', provider: 'META', externalAccountId: '123', shopKey: 'ads',
   accessState: 'READY', credentialExpiresAt: new Date('2026-12-23T01:11:49Z'),
   updatedAt: new Date('2026-12-11T00:00:00Z'), enabled: true };
-test('Meta warns at the actual seven-day collection cutoff, including the boundary', () => {
+test('Meta allows collection through the final week until actual expiry, including the boundary', () => {
   const result = authenticationStatus(row, now);
-  assert.equal(result.collectionCutoffAt, '2026-12-16T01:11:49.000Z');
+  assert.equal(result.collectionCutoffAt, '2026-12-23T01:11:49.000Z');
   assert.equal(result.state, 'EXPIRING');
+  assert.equal(authenticationStatus(row, Date.parse(result.collectionCutoffAt)-1).state, 'EXPIRING');
   assert.equal(result.canRefresh, false);
   assert.equal(authenticationStatus(row, Date.parse(result.collectionCutoffAt)).state, 'REAUTH_REQUIRED');
 });

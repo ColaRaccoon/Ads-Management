@@ -1,3 +1,4 @@
+import { collectionFailures } from "./collection-failures";
 import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
 import { Prisma, SourceConnection, SourceDataKind, SyncRun } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
@@ -36,8 +37,9 @@ async function readConnections(tx: Prisma.TransactionClient) {
       SELECT id,status,started_at,safe_error_code FROM sync_runs WHERE connection_id=c.id
       ORDER BY started_at DESC NULLS LAST,id DESC LIMIT 1
     ) r ON true ORDER BY c.id ASC`);
+  const reasons = await collectionFailures(tx, rows.flatMap(r => r.latestRunId && r.latestRunSafeErrorCode ? [r.latestRunId] : []));
   return rows.map(row => ({ ...row, coverage: row.latestSuccessAt ? [{ lastSuccessAt: row.latestSuccessAt }] : [],
-    runs: row.latestRunId ? [{ id: row.latestRunId, status: row.latestRunStatus!, startedAt: row.latestRunStartedAt, safeErrorCode: row.latestRunSafeErrorCode }] : [] }));
+    runs: row.latestRunId ? [{ id: row.latestRunId, status: row.latestRunStatus!, startedAt: row.latestRunStartedAt, failureReason: reasons.get(row.latestRunId) ?? null, safeErrorCode: row.latestRunSafeErrorCode }] : [] }));
 }
 
 export function storefrontRange(from: string, to: string) {
@@ -272,11 +274,11 @@ export class StorefrontReadService {
           currencyCode: c.currencyCode, timeZone: c.timeZone, accessState: c.accessState, enabled: c.enabled,
           updatedAt: c.updatedAt.toISOString(), credentialExpiresAt: iso(c.credentialExpiresAt),
           reconnectRequired: c.accessState !== "READY" || !c.credentialRef || !!c.credentialExpiresAt &&
-            c.credentialExpiresAt.getTime() - (c.provider === "META" ? 7 * 86400000 : 0) <= Date.now(),
+            c.credentialExpiresAt.getTime() <= Date.now(),
           cadenceDays: daily ? 1 : 7,
           ...(googleOffsets.length ? { dailyCollectionOffsets: googleOffsets } : {}),
           ...(metaDaily ? { weeklyRecheckCadenceDays: 7 } : {}), latestAttempt: run ? { id: run.id, status: run.status,
-            at: iso(run.startedAt), safeErrorCode: run.safeErrorCode } : null,
+            at: iso(run.startedAt), failureReason: run.failureReason, safeErrorCode: run.safeErrorCode } : null,
           lastSuccessAt: last, completedDates: scoped.filter(r => r.complete).map(r => r.date),
           stale: last ? Date.now() - Date.parse(last) > (daily ? 2 : 8) * 86_400_000 : false };
       }), exchangeRates: [...rates.map(r => ({ date: day(r.rateDate), rate: r.rate.toString(), sourceDate: day(r.sourceDate),

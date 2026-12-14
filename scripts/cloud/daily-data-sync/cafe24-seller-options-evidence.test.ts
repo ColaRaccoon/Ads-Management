@@ -43,15 +43,15 @@ test("missing, revoked, invalid or future confirmations never become approved", 
   assert.throws(() => assertCafe24OptionProjectionDayEvidence("2027-11-01", confirmed(), now), unsupported);
 });
 
-test("confirmed app versions remain valid while all-items review keeps its lifetime", () => {
+test("confirmed app versions and all-items approvals remain valid without periodic renewal", () => {
   assert.doesNotThrow(() => assertCafe24AppVersionEvidence({
     DAILY_SYNC_CAFE24_APP_API_VERSION: "2026-09-01",
     DAILY_SYNC_CAFE24_APP_API_VERSION_VERIFIED_AT: "2026-10-01"
   }, now));
-  assert.throws(() => assertCafe24RawAllItemsV1Evidence("2027-10-31", {
+  assert.doesNotThrow(() => assertCafe24RawAllItemsV1Evidence("2027-10-31", {
     DAILY_SYNC_CAFE24_RAW_ALL_ITEMS_V1_VERIFIED: "true",
     DAILY_SYNC_CAFE24_RAW_ALL_ITEMS_V1_VERIFIED_AT: "2026-10-01"
-  }, now), unsupported);
+  }, now));
 });
 
 test("manual and scheduled paths stop on changed options before DB or credentials", async () => {

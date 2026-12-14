@@ -16,7 +16,7 @@ export type StorefrontConnection = {
   currencyCode: string; timeZone: string; accessState: string; enabled: boolean;
   updatedAt: string; credentialExpiresAt: string | null; reconnectRequired: boolean;
   cadenceDays: number; weeklyRecheckCadenceDays?: number;
-  latestAttempt: { id: string; status: string; at: string | null; safeErrorCode: string | null } | null;
+  latestAttempt: { id: string; status: string; at: string | null; safeErrorCode: string | null; failureReason?: string | null } | null;
   lastSuccessAt: string | null; completedDates: string[]; stale: boolean;
 };
 export type StorefrontSummary = {

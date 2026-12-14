@@ -67,7 +67,7 @@ export class MetaConnectionVerifierService {
           current.accessState === "BLOCKED" || current.credentialRef !== credential.credentialRef ||
           process.env.DAILY_SYNC_META_CREDENTIAL_REF !== credential.credentialRef ||
           current.credentialExpiresAt?.getTime() !== credential.expiresAt.getTime() ||
-          credential.expiresAt.getTime() <= Date.now() + 7 * 86_400_000 ||
+          credential.expiresAt.getTime() <= Date.now() ||
           !accountAllowlist().has(accountKey(current.provider, current.externalAccountId, current.shopKey)))
         syncError("PROVIDER_AUTH_REQUIRED");
       if (current.currencyCode !== "USD") syncError("CURRENCY_MISMATCH");

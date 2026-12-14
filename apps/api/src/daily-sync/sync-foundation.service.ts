@@ -11,6 +11,7 @@ import { HeavyOperationGate, HeavyOperationLease } from "../common/heavy-operati
 import { PrismaService } from "../common/prisma.service";
 import { writeSecurityAudit } from "../security-audit/security-audit.types";
 import { accountAllowlist, accountKey } from "./source-connections.service";
+import { recoveryScope, RecoveryTarget } from "./scheduled-recovery";
 import { scheduledRunPurpose } from "./schedule-definition";
 import { lockCanonicalConnection } from "./canonical-write-policy";
 import type { MetaFailureDiagnosticCode } from "./meta-failure-diagnostic";
@@ -113,6 +114,7 @@ export class SyncFoundationService {
   async queueRun(input: {
     connectionId: string; fromDate: string; toDate: string; trigger: SyncTrigger;
     requestKey: string; actorUserId: string | null; reason?: string;
+    recovery?: RecoveryTarget;
   }) {
     assertEnabled();
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,255}$/.test(input.requestKey)) syncError("RUN_LIMIT_EXCEEDED", 400);
@@ -125,6 +127,11 @@ export class SyncFoundationService {
     const now = new Date();
     const { from, to, days } = parseDateRange(input.fromDate, input.toDate, now, connection.timeZone);
     const scope = { ...input, provider: connection.provider, timeZone: connection.timeZone };
+    if (input.recovery) {
+      if (input.trigger !== SyncTrigger.SCHEDULED || input.fromDate !== input.recovery.day ||
+          input.toDate !== input.recovery.day || input.requestKey !== recoveryScope(input.recovery, connection, now).requestKey)
+        syncError("RUN_LIMIT_EXCEEDED");
+    } else if (input.requestKey.startsWith("recovery:")) syncError("RUN_LIMIT_EXCEEDED");
     assertSyncRunShape(scope, now);
     const existing = await this.prisma.syncRun.findUnique({
       where: { connectionId_requestKey: { connectionId: input.connectionId, requestKey: input.requestKey } }
@@ -153,7 +160,7 @@ export class SyncFoundationService {
             syncError("RUN_LIMIT_EXCEEDED");
           return raced;
         }
-        const overlapping = input.trigger === SyncTrigger.SCHEDULED
+        const overlapping = !input.recovery && input.trigger === SyncTrigger.SCHEDULED
           ? await tx.syncRun.findMany({ where: {
             connectionId: input.connectionId, trigger: SyncTrigger.SCHEDULED,
             fromDate: { lte: to }, toDate: { gte: from }
@@ -164,7 +171,7 @@ export class SyncFoundationService {
         const samePurpose = connection.provider === "META" || connection.provider === "GOOGLE" ? overlapping.filter(row =>
           scheduledRunPurpose({ ...scope, requestKey: row.requestKey }) === scheduledRunPurpose(scope)) : overlapping;
         const failedRetry = assertScheduledWindowCadence(input, samePurpose);
-        if (!failedRetry) assertSyncRunScope(scope, now);
+        if (!failedRetry && !input.recovery) assertSyncRunScope(scope, now);
         const run = await tx.syncRun.create({ data: {
           connectionId: input.connectionId, trigger: input.trigger, requestKey: input.requestKey,
           fromDate: from, toDate: to, status: SyncRunStatus.QUEUED,
