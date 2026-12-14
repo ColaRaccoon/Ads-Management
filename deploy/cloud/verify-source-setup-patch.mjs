@@ -15,6 +15,7 @@ const [baseline, compiled, profile] = process.argv.slice(2);
 if (profile !== undefined && profile !== 'reporting') throw Error('Unknown patch profile');
 if (profile === 'reporting') {
   expected.add('daily-sync/connection-auth.service.js');
+  expected.add('daily-sync/meta-connection-verifier.service.js');
   expected.add('daily-sync/scheduled-recovery.js');
   expected.add('daily-sync/scheduled-recovery.service.js');
   expected.add('storefront/collection-failures.js');
