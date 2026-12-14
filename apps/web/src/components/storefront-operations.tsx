@@ -20,7 +20,7 @@ export function StorefrontOperations({ connections, canManageImports, canManageS
 }) {
   return <div className="panel collection-operations">
     <div className="collection-section-heading"><h2>연결·수집 관리</h2><span className="muted">날짜 선택 → 이 하루 동기화 → 실행 이력 확인</span></div>
-    <p className="collection-note">누락 날짜는 자동 보정하지 않습니다. 계정 현지시간 기준 완료된 하루를 선택하세요.</p>
+    <p className="collection-note">예약 누락은 매일 오전 4시·6시·8시(한국시간)에 자동 복구를 시도합니다. 계정 현지시간 기준 완료된 하루를 선택하세요.</p>
     <ScheduleWarnings />
     {connections.length === 0 ? <p>연결이 아직 설정되지 않았습니다. 연결 담당자에게 확인하세요.</p> : null}
     {!canManageImports ? <p>수동 동기화·실행 이력은 가져오기 관리 권한이 필요합니다.</p> : null}
@@ -29,7 +29,7 @@ export function StorefrontOperations({ connections, canManageImports, canManageS
     {connections.map((connection) => <ConnectionOperations key={connection.id} connection={connection}
       missingDates={[...new Set(coverage.filter(row => row.connectionId === connection.id && !row.complete).map(row => row.date))].sort().reverse()}
       canManageImports={canManageImports} canManageSettings={canManageSettings} onRefresh={onRefresh} />)}
-    <details className="collection-help"><summary>수집·복구 안내</summary><p>예약 수집은 화면을 닫아도 진행됩니다. 과거 주문 수정·늦은 광고 성과·누락 날짜는 자동 보정하지 않습니다. 필요한 날짜를 하루씩 수집한 뒤 결과를 확인하세요. 수집 중지는 이후 수집을 막으며 진행 중인 호출을 강제 종료하지 않습니다.</p></details>
+    <details className="collection-help"><summary>수집·복구 안내</summary><p>예약 수집은 화면을 닫아도 진행됩니다. 일일 예약은 최근 31회, 주간 예약은 최근 5회까지 누락을 확인합니다. 이미 수집된 날짜의 변경분은 필요한 날을 선택해 다시 수집하세요. 수집 중지는 이후 수집을 막으며 진행 중인 호출을 강제 종료하지 않습니다.</p></details>
   </div>;
 }
 
@@ -68,7 +68,7 @@ export function ConnectionOperations({ connection, canManageImports, canManageSe
     mutationFn: () => apiPatch(`/storefront/connections/${connection.id}/enabled`, {
       enabled: !connection.enabled, expectedUpdatedAt: connection.updatedAt
     }),
-    onSuccess: async () => { setMessage(connection.enabled ? "이후 수집을 중지했습니다." : "정상 예약의 수집을 재개했습니다. 누락 날짜를 자동 추가하지 않습니다."); await onRefresh().catch(() => undefined); }
+    onSuccess: async () => { setMessage(connection.enabled ? "이후 수집을 중지했습니다." : "예약 수집과 누락일 복구를 재개했습니다."); await onRefresh().catch(() => undefined); }
   });
   const reconnect = useMutation({
     mutationFn: () => apiPost<{ authorizeUrl: string }>(`/cafe24/connections/${connection.id}/authorize`),
@@ -160,7 +160,7 @@ export function ConnectionOperations({ connection, canManageImports, canManageSe
       </div>
     </div>
     <StorefrontAuthentication connection={connection} canManage={canManageSettings} onRefresh={onRefresh} />
-    {connection.latestAttempt?.safeErrorCode ? <p className="collection-inline-message" role="status">{storefrontLabel(connection.latestAttempt.safeErrorCode)}</p> : null}
+    {connection.latestAttempt?.safeErrorCode ? <p className="collection-inline-message" role="status">{connection.latestAttempt.failureReason ?? storefrontLabel(connection.latestAttempt.safeErrorCode)}</p> : null}
     {connection.provider === "CAFE24" && canManageSettings && canManageImports ? <details className="collection-activation"><summary>Cafe24 수집 자료 적용</summary><p>선택 날짜: {day || "수동 수집 날짜를 먼저 선택하세요."}</p>
       <button type="button" className="button" disabled={!validDay || pending} onClick={() => {
         activation.reset(); activationReview.mutate();
@@ -185,9 +185,9 @@ export function ConnectionOperations({ connection, canManageImports, canManageSe
       <DataTable rows={history.data?.items ?? []} getRowKey={(row) => row.id} columns={[
         { key: "period", header: "수집 범위", render: (row) => `${row.fromDate.slice(0, 10)} ~ ${row.toDate.slice(0, 10)}` },
         { key: "status", header: "결과", render: (row) => storefrontLabel(row.status) },
-        { key: "mode", header: "실행 구분", render: (row) => row.trigger === "SCHEDULED" ? "예약" : "수동" },
+        { key: "mode", header: "실행 구분", render: (row) => row.recovery ? "자동 복구" : row.trigger === "SCHEDULED" ? "예약" : "수동" },
         { key: "time", header: "시도 / 종료", render: (row) => <>{storefrontTime(row.startedAt ?? row.createdAt)}<br />{storefrontTime(row.finishedAt)}</> },
-        { key: "error", header: "확인 사항", render: (row) => row.safeErrorCode ? storefrontLabel(row.safeErrorCode) : "—" }
+        { key: "error", header: "확인 사항", render: (row) => row.safeErrorCode ? row.failureReason ?? storefrontLabel(row.safeErrorCode) : "—" }
       ]} />
       <div className="toolbar" style={{ marginTop: 8 }}>
         <button type="button" className="button" disabled={historyPage <= 1 || history.isFetching} onClick={() => setHistoryPage((page) => page - 1)}>이전 페이지</button>
@@ -204,7 +204,7 @@ function ScheduleWarnings() {
     queryFn: () => apiGet<{
       items: { scheduleKey: string; scheduledFor: string; status: string; missingDates: string[]; warningCode: string }[];
       history: { scheduleKey: string; truncatedEarlierWindows: boolean }[];
-      automaticBackfill: false;
+      automaticBackfill: boolean;
     }>("/source-coverage/schedule-warnings")
   });
   return <div className="collection-schedule">
@@ -212,8 +212,9 @@ function ScheduleWarnings() {
     {warnings.isFetching ? <p role="status">저장된 예약 이력을 확인합니다. 수집을 시작하지 않습니다.</p> : null}
     {warnings.isError ? <p role="alert">예약 이력을 조회하지 못했습니다. 수집 사용 설정을 연결 담당자에게 확인하세요.</p> : null}
     {warnings.data ? <>
-      <p role="status">{warnings.data.items.length > 0 ? `확인 필요 예약 ${warnings.data.items.length}건` : "조회 범위 내 예약 누락 없음"} · 누락 날짜 자동 수집 없음</p>
+      <p role="status">{warnings.data.items.length > 0 ? `확인 필요 예약 ${warnings.data.items.length}건` : "조회 범위 내 예약 누락 없음"} · {warnings.data.automaticBackfill ? "자동 복구 켜짐" : "자동 복구 꺼짐"}</p>
       <DataTable rows={warnings.data.items} getRowKey={(row) => `${row.scheduleKey}:${row.scheduledFor}`} columns={[
+        { key: "scheduleKey", header: "예약", render: (row) => row.scheduleKey },
         { key: "scheduled", header: "예약 시각 (한국시간)", render: (row) => storefrontTime(row.scheduledFor) },
         { key: "status", header: "결과", render: (row) => storefrontLabel(row.status) },
         { key: "days", header: "누락 날짜", render: (row) => row.missingDates.join(", ") },

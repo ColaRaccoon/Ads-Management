@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
-import { SyncRunStatus, SyncTrigger } from "@prisma/client";
+import { recoveryEnabled, recoveryScope, RecoveryTarget } from "./scheduled-recovery";
+import { SourceProvider, SyncRunStatus, SyncTrigger } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { Cafe24SyncRunnerService } from "./cafe24-sync-runner.service";
 import { GoogleSyncRunnerService } from "./google-sync-runner.service";
@@ -50,22 +51,71 @@ export class ScheduledSyncService {
       fromDate: scope.fromDate, toDate: scope.toDate, trigger: SyncTrigger.SCHEDULED,
       actorUserId: null, requestKey: scope.requestKey });
     if (run.status === SyncRunStatus.SUCCEEDED || run.status === SyncRunStatus.ACTION_REQUIRED) return this.status(input);
-    if (!await this.foundation.prepareScheduledRetry(run.id, scope.deadlineAt)) return this.status(input);
-    const options = { maxUnits: 1, deadlineAt: scheduledUnitDeadline(scope.connection.provider, scope.deadlineAt) };
-    if (options.deadlineAt <= Date.now()) return this.status(input);
-    if (scope.connection.provider === "META") {
-      const unit = await this.prisma.runUnit.findFirst({ where: { runId: run.id, status: { not: "SUCCEEDED" } },
+    await this.executeStep(run.id, scope.connection.provider, scope.connection.id, scope.fromDate, scope.deadlineAt);
+    return this.status(input);
+  }
+
+  private async executeStep(runId: string, provider: SourceProvider, connectionId: string, day: string, deadlineAt: Date) {
+    if (!await this.foundation.prepareScheduledRetry(runId, deadlineAt)) return;
+    const options = { maxUnits: 1, deadlineAt: scheduledUnitDeadline(provider, deadlineAt) };
+    if (options.deadlineAt <= Date.now()) return;
+    if (provider === "META") {
+      const unit = await this.prisma.runUnit.findFirst({ where: { runId, status: { not: "SUCCEEDED" } },
         orderBy: { unitKey: "asc" }, select: { unitKey: true } });
       if (unit) await this.exchangeRates.ensureUsdKrwRatesForDates([new Date(`${unit.unitKey}T00:00:00.000Z`)]);
-      if (options.deadlineAt <= Date.now()) return this.status(input);
+      if (options.deadlineAt <= Date.now()) return;
     }
-    const runner = scope.connection.provider === "CAFE24" ? this.cafe24 : scope.connection.provider === "GOOGLE" ? this.google : this.meta;
-    await runner.execute(run.id, options);
-    if(scope.connection.provider==="CAFE24") {
-      const finalized=await this.prisma.syncRun.findUnique({where:{id:run.id}});
-      if(finalized?.status==="SUCCEEDED") await reconcileCafe24ScheduledDay(this.prisma,scope.connection.id,scope.fromDate,run.id);
+    const runner = provider === "CAFE24" ? this.cafe24 : provider === "GOOGLE" ? this.google : this.meta;
+    await runner.execute(runId, options);
+    if(provider==="CAFE24") {
+      const finalized=await this.prisma.syncRun.findUnique({where:{id:runId}});
+      if(finalized?.status==="SUCCEEDED") await reconcileCafe24ScheduledDay(this.prisma,connectionId,day,runId);
     }
-    return this.status(input);
+  }
+
+  async recover(target: RecoveryTarget): Promise<boolean> {
+    if (!recoveryEnabled()) return false;
+    if (process.env.SUPABASE_DATABASE_PROJECT_REF === "iygjmosbelbosfxidqxv") {
+      const active = await this.prisma.$queryRaw<Array<{ key: string }>>`SELECT key FROM active_recovery_schedules WHERE key = ${target.scheduleKey}`;
+      if (!active.length) return false;
+    }
+    const { connection, requestKey: originalKey } = await this.scope(target, true);
+    if (!connection.enabled || connection.accessState !== "READY" ||
+        (connection.credentialExpiresAt && connection.credentialExpiresAt <= new Date())) return false;
+    const { requestKey, deadline } = recoveryScope(target, connection);
+    const connectionId = connection.id, provider = connection.provider;
+    const metricDate = new Date(target.day + "T00:00:00.000Z");
+    const prior = await this.prisma.syncRun.findUnique({ where: {
+      connectionId_requestKey: { connectionId, requestKey }
+    }, include: { units: true } });
+    if (prior?.status === "SUCCEEDED") {
+      if (provider === "CAFE24") await reconcileCafe24ScheduledDay(this.prisma, connectionId, target.day, prior.id);
+      return false;
+    }
+    if (prior?.status === "ACTION_REQUIRED" || prior?.units.some(u => u.attempts >= 3 && u.status !== "SUCCEEDED")) return false;
+    // Re-read after queueing in memory. A manual repair or another worker can win.
+    const completed = await this.prisma.sourceCoverage.count({ where: {
+      connectionId, metricDate, source: "API", state: { in: ["COMPLETE_ZERO", "COMPLETE_NONZERO"] },
+      dataKind: { in: provider === "META" ? ["META_AD", "META_ADSET"] : provider === "GOOGLE" ? ["GOOGLE_CAMPAIGN"] : ["CAFE24_ORDER"] },
+      lastSuccessAt: { gte: new Date(target.scheduledFor) }, lastSuccessRunId: { not: null },
+      lastSuccessRun: { is: { OR: [{ trigger: { in: ["MANUAL", "BACKFILL"] } },
+        { requestKey: { startsWith: "recovery:" } }, { requestKey: originalKey }] } }
+    } });
+    if (completed === (provider === "META" ? 2 : 1)) {
+      if (provider === "CAFE24") {
+        const coverage = await this.prisma.sourceCoverage.findFirst({ where: { connectionId, metricDate, dataKind: "CAFE24_ORDER" } });
+        if (coverage?.lastSuccessRunId && coverage.reconciliationStatus !== "CAFE24_API_ONLY_VERIFIED")
+          await reconcileCafe24ScheduledDay(this.prisma, connectionId, target.day, coverage.lastSuccessRunId);
+      }
+      return false;
+    }
+    const run = prior ?? await this.foundation.queueRun({ connectionId, trigger: SyncTrigger.SCHEDULED,
+      actorUserId: null, requestKey, fromDate: target.day, toDate: target.day,
+      recovery: target, reason: "MISSING_SCHEDULE" });
+    await this.executeStep(run.id, provider, connectionId, target.day, deadline);
+    const current = await this.prisma.syncRun.findUnique({ where: { id: run.id }, include: { units: true } });
+    return !!current && !["SUCCEEDED", "ACTION_REQUIRED"].includes(current.status) &&
+      current.units.some(u => u.status !== "SUCCEEDED" && u.attempts < 3);
   }
   async status(input: { scheduleKey: string; scheduledFor: string }) {
     const scope = await this.scope(input);
@@ -108,7 +158,7 @@ export class ScheduledSyncService {
         ? ["GOOGLE_CAMPAIGN" as const] : ["META_AD" as const, "META_ADSET" as const];
       const coverage = await this.prisma.sourceCoverage.findMany({ where: { connectionId: connection.id, source: "API", dataKind: { in: kinds },
         metricDate: { gte: new Date(`${slots[slots.length - 1].fromDate}T00:00:00.000Z`),
-          lte: new Date(`${slots[0].toDate}T00:00:00.000Z`) } }, take: 70 });
+          lte: new Date(`${slots[0].toDate}T00:00:00.000Z`) } }, include: { lastSuccessRun: { select: { trigger: true, requestKey: true } } }, take: 70 });
       for (const slot of slots) {
         const run = runs.find((row) => row.requestKey === slot.requestKey);
         const succeeded = new Set(run?.units.filter((unit) => unit.status === "SUCCEEDED").map((unit) => unit.unitKey));
@@ -122,7 +172,9 @@ export class ScheduledSyncService {
           .filter((day) => !succeeded.has(day) && !kinds.every((kind) => coverage.some((row) =>
             row.source === "API" && row.dataKind === kind && row.metricDate.toISOString().slice(0, 10) === day && row.lastSuccessRunId &&
             row.lastSuccessAt && row.lastSuccessAt >= new Date(slot.scheduledFor) &&
-            (!distinctPurposes || row.lastSuccessRunId === run?.id) &&
+            (!distinctPurposes || row.lastSuccessRunId === run?.id ||
+              row.lastSuccessRun?.trigger === "MANUAL" || row.lastSuccessRun?.trigger === "BACKFILL" ||
+              row.lastSuccessRun?.requestKey.startsWith("recovery:")) &&
             (connection.provider!=="CAFE24" || row.reconciliationStatus==="CAFE24_API_ONLY_VERIFIED" &&
               !row.warningCodes.some(code=>["CAFE24_SHADOW_NOT_PRIMARY","CAFE24_SOURCE_ACTIVATION_REQUIRED"].includes(code))) &&
             (row.state === "COMPLETE_ZERO" || row.state === "COMPLETE_NONZERO"))));
@@ -132,7 +184,7 @@ export class ScheduledSyncService {
           missingDates, warningCode: slot.deadlineAt <= new Date() ? "MISSING_SCHEDULE" : "SCHEDULE_INCOMPLETE" });
       }
     }
-    return { items, history, historyLimits: { cafe24Occurrences: 31, adsOccurrences: 5 }, automaticBackfill: false };
+    return { items, history, historyLimits: { cafe24Occurrences: 31, adsOccurrences: 5 }, automaticBackfill: recoveryEnabled() };
   }
 }
 

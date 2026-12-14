@@ -182,7 +182,7 @@ export class CanonicalApiWriterService {
           select: { credentialRef: true, credentialExpiresAt: true } });
         if (binding?.credentialRef !== input.expectedCredentialRef ||
             binding.credentialExpiresAt?.getTime() !== input.expectedCredentialExpiresAt.getTime() ||
-            input.expectedCredentialExpiresAt.getTime() <= Date.now() + 7 * 86_400_000)
+            input.expectedCredentialExpiresAt.getTime() <= Date.now())
           syncError("PROVIDER_AUTH_REQUIRED");
         await assertNoUnboundCurrentRows(tx, SourceDataKind.META_AD, [input.metricDate]);
         await assertNoUnboundCurrentRows(tx, SourceDataKind.META_ADSET, [input.metricDate]);

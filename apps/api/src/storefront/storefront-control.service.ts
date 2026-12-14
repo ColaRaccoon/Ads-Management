@@ -1,3 +1,4 @@
+import { collectionFailures } from "./collection-failures";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../common/prisma.service";
 import { lockCanonicalConnection } from "../daily-sync/canonical-write-policy";
@@ -18,8 +19,11 @@ export class StorefrontControlService {
       orderBy: [{ startedAt: { sort: "desc", nulls: "first" } }, { nextAttemptAt: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 51,
       select: { id: true, fromDate: true, toDate: true, trigger: true, status: true,
         startedAt: true, finishedAt: true, safeErrorCode: true, attemptCount: true,
-        rowsFetched: true, rowsPublished: true, nextAttemptAt: true } });
-    return { items: rows.slice(0, 50), nextPage: rows.length > 50 ? page + 1 : null };
+        rowsFetched: true, rowsPublished: true, nextAttemptAt: true, requestKey: true } });
+    const visible = rows.slice(0, 50);
+    const failures = await collectionFailures(this.prisma, visible.filter(row => row.safeErrorCode).map(row => row.id));
+    return { items: visible.map(({ requestKey, ...row }) => ({ ...row,
+      recovery: requestKey.startsWith("recovery:"), failureReason: failures.get(row.id) ?? null })), nextPage: rows.length > 50 ? page + 1 : null };
   }
 
   async setEnabled(id: string, input: StorefrontEnabledInput, actorUserId: string) {

@@ -94,7 +94,7 @@ export class MetaSyncRunnerService {
     if (!run.connection.credentialRef ||
         process.env.DAILY_SYNC_META_CREDENTIAL_REF !== run.connection.credentialRef ||
         !run.connection.credentialExpiresAt ||
-        run.connection.credentialExpiresAt.getTime() <= Date.now() + 7 * 86_400_000 ||
+        run.connection.credentialExpiresAt.getTime() <= Date.now() ||
         run.connection.accessState !== "READY" || run.connection.enabled !== true || !this.resolver)
       syncError("PROVIDER_AUTH_REQUIRED");
     // Graph and own-account MCP have separate, explicit operating gates.
@@ -140,7 +140,7 @@ export class MetaSyncRunnerService {
           if (currentBinding?.credentialRef !== credential.credentialRef ||
               currentBinding.credentialExpiresAt?.getTime() !== credential.expiresAt.getTime() ||
               currentBinding.accessState !== "READY" || currentBinding.enabled !== true ||
-              credential.expiresAt.getTime() <= Date.now() + 7 * 86_400_000)
+              credential.expiresAt.getTime() <= Date.now())
             syncError("PROVIDER_AUTH_REQUIRED");
           const policies = await this.prisma.sourcePolicy.findMany({ where: {
             connectionId: claim.connectionId,

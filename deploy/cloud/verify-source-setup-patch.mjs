@@ -15,6 +15,10 @@ const [baseline, compiled, profile] = process.argv.slice(2);
 if (profile !== undefined && profile !== 'reporting') throw Error('Unknown patch profile');
 if (profile === 'reporting') {
   expected.add('daily-sync/connection-auth.service.js');
+  expected.add('daily-sync/scheduled-recovery.js');
+  expected.add('daily-sync/scheduled-recovery.service.js');
+  expected.add('storefront/collection-failures.js');
+  expected.add('storefront/storefront-control.service.js');
   for (const name of ['provider-credential-store', 'provider-oauth.service', 'stored-provider-auth'])
     expected.add(`daily-sync/${name}.js`);
   expected.add('daily-sync/cafe24-scheduled-chunk.js');

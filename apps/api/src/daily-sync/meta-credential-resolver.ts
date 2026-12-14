@@ -124,7 +124,7 @@ export async function resolveMetaCredential(
       typeof credential.token !== "string" ||
       !TOKEN.test(credential.token) || !(credential.expiresAt instanceof Date) ||
       !Number.isFinite(credential.expiresAt.getTime()) ||
-      credential.expiresAt.getTime() <= now.getTime() + 7 * 86_400_000)
+      credential.expiresAt.getTime() <= now.getTime())
     syncError("PROVIDER_AUTH_REQUIRED");
   return credential;
 }

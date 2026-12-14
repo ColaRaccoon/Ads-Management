@@ -24,6 +24,7 @@ import { Cafe24OauthService } from "./cafe24-oauth.service";
 import { Cafe24OrdersClient } from "./cafe24-orders.client";
 import { PrismaService } from "../common/prisma.service";
 import { Cafe24SyncRunnerService } from "./cafe24-sync-runner.service";
+import { ScheduledRecoveryService } from "./scheduled-recovery.service";
 import { ScheduledSyncService } from "./scheduled-sync.service";
 import { syncError } from "./sync-contract";
 import { ConnectionAuthService } from "./connection-auth.service";
@@ -35,7 +36,7 @@ import { StoredGoogleTokenProvider, StoredMetaCredentialResolver } from "./store
   imports: [MappingsModule, ExchangeRatesModule],
   controllers: [SourceConnectionsController, SyncRunsController, SourceCoverageController, DailySyncMachineController,
     Cafe24ConnectionController, Cafe24OauthCallbackController],
-  providers: [SourceConnectionsService, ConnectionAuthService, ProviderCredentialStore, ProviderOauthService, SyncFoundationService, ScheduledSyncService, CredentialVault,
+  providers: [SourceConnectionsService, ConnectionAuthService, ProviderCredentialStore, ProviderOauthService, SyncFoundationService, ScheduledSyncService, ScheduledRecoveryService, CredentialVault,
     MetaEntityWriterService, MetaMetricVersionService, CanonicalApiWriterService,
     Cafe24CanonicalWriterService,
     { provide: GoogleAdsClient, useFactory: (prisma: PrismaService, store: ProviderCredentialStore) =>

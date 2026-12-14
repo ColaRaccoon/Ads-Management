@@ -49,7 +49,6 @@ export function StorefrontAuthentication({ connection, canManage, onRefresh }: {
   return <div className="collection-authentication" aria-label={`${connection.provider} 인증 관리`}>
     <div><strong>{data ? labels[data.state] ?? "인증 확인 필요" : authentication.isError ? "인증 조회 실패" : "인증 조회 중"}</strong>
       <span> · {data?.expiryKind === "REFRESH_TOKEN" ? "갱신 인증 만료" : "인증 만료"} {storefrontTime(data?.expiresAt ?? connection.credentialExpiresAt)}</span></div>
-    {connection.provider === "META" && data?.collectionCutoffAt ? <span className="collection-attention">수집 차단 시작 {storefrontTime(data.collectionCutoffAt)} · 만료 7일 전</span> : null}
     {connection.provider === "GOOGLE" ? <span className="muted">접근 토큰 자동 갱신 · 개인 인증의 만료일은 제공되지 않음</span> : null}
     {connection.provider === "CAFE24" ? <span className="muted">수집 시 자동 갱신 · 갱신 인증이 만료되면 다시 연결</span> : null}
     {canManage ? <div className="collection-date-actions">

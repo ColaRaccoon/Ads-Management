@@ -62,7 +62,7 @@ test("import permission does not grant settings actions and requires an explicit
   assert.doesNotMatch(html, />수집 중지</);
   assert.match(html, />실행 이력</);
   assert.doesNotMatch(html, />연결 상태 확인</);
-  assert.match(html, /누락 날짜는 자동 보정하지 않습니다/);
+  assert.match(html, /예약 누락은 매일 오전 4시·6시·8시/);
 });
 
 test("settings permission permits connection controls without granting import or history actions", () => {
