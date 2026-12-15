@@ -33,7 +33,10 @@ export function recoveryScope(target: RecoveryTarget, connection: {
       (slot.totalUnits === 1 ? 31 : 35) * day ||
       !/^\d{4}-\d\d-\d\d$/.test(target.day) || target.day < slot.fromDate || target.day > slot.toDate)
     syncError("RUN_LIMIT_EXCEEDED");
-  return { requestKey: "recovery:" + target.day + ":" + window.start.getTime(), deadline: window.end };
+  // A new Google capture includes asset-group validation. Never inherit
+  // a terminal failure produced by the old ad-only collector.
+  const prefix = connection.provider === "GOOGLE" ? "recovery:g2:" : "recovery:";
+  return { requestKey: prefix + target.day + ":" + window.start.getTime(), deadline: window.end };
 }
 
 export function recoveryEnabled() {

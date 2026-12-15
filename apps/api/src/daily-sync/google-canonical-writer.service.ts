@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, SourceBindingMethod, SourceDataKind, SourceKind, SourceProvider } from "@prisma/client";
-import { GoogleCampaignRow, GoogleDaySnapshot } from "./google-ads.client";
+import { GoogleCampaignRow, GoogleDaySnapshot, validAssetGroupTotals } from "./google-ads.client";
 import { SyncFoundationService } from "./sync-foundation.service";
 import { syncError } from "./sync-contract";
 import { validGoogleCreatives } from "../domain/google-creative-metrics";
@@ -112,6 +112,8 @@ function* chunks<T>(items: T[]): Generator<T[]> {
 }
 
 function validateRow(row: GoogleCampaignRow) {
+  if (row.channelType === "PERFORMANCE_MAX" ? !validAssetGroupTotals(row) : row.assetGroupMetrics !== undefined)
+    syncError("RECONCILIATION_FAILED");
   if (row.creativeMetrics !== undefined && !validGoogleCreatives(row.creativeMetrics, row)) syncError("RECONCILIATION_FAILED");
   if (!/^\d{1,20}$/.test(row.campaignId) || !row.campaignName.trim() ||
       row.campaignName.length > 256 || !/^[A-Z_]{1,64}$/.test(row.channelType) ||
