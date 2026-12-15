@@ -55,14 +55,14 @@ test('past accelerated occurrence cannot open against a production target',()=>{
  const def={key:'phase08-meta',connectionId:'1277dc2a-ea20-41eb-8a1c-ab1bfcc564f6',anchorAt:'2026-10-16T03:30:00.000Z',windowMinutes:90};
  withEnv({SUPABASE_URL:'https://iygjmosbelbosfxidqxv.supabase.co',SUPABASE_DATABASE_PROJECT_REF:'iygjmosbelbosfxidqxv'},()=>assert.throws(()=>occurrence(def,SourceProvider.META,'Asia/Seoul',def.anchorAt,new Date('2026-10-16T03:31:00.000Z'))));
 });
-test('MCP scopes cannot cross to Graph and credentials require strictly more than seven days',async()=>{
+test('MCP scopes cannot cross to Graph and credentials stop at actual expiry',async()=>{
  assert.equal(allowedMetaScopesForTransport(['ads_read','ads_mcp_management'],'MCP'),true);
  assert.equal(allowedMetaScopesForTransport(['ads_read','ads_mcp_management'],'GRAPH'),false);
  assert.equal(allowedMetaScopesForTransport(['ads_read','ads_mcp_management','ads_management'],'MCP'),false);
  const binding={credentialRef:'vault://meta/00000000-0000-4000-8000-000000000001',connectionId:'00000000-0000-4000-8000-000000000002',accountId:'2138525300002203',transport:'MCP' as const};
  const meta={...binding,token:'SyntheticCredentialA1234567890'.repeat(3),appId:'4474691502806219',authClass:'SYSTEM_USER' as const,scopes:['ads_read','ads_mcp_management'],currencyCode:'USD',timeZone:'Asia/Seoul'};
- await assert.rejects(resolveMetaCredential({resolve:async()=>({...meta,expiresAt:new Date(now.getTime()+7*86400000)})},binding,now));
- const accepted=await resolveMetaCredential({resolve:async()=>({...meta,expiresAt:new Date(now.getTime()+7*86400000+1)})},binding,now);
+ await assert.rejects(resolveMetaCredential({resolve:async()=>({...meta,expiresAt:new Date(now.getTime())})},binding,now));
+ const accepted=await resolveMetaCredential({resolve:async()=>({...meta,expiresAt:new Date(now.getTime()+1)})},binding,now);
  assert.equal(accepted.transport,'MCP');
  await assert.rejects(resolveMetaCredential({resolve:async()=>({...meta,accountId:'1',expiresAt:new Date(now.getTime()+8*86400000)})},binding,now));
 });

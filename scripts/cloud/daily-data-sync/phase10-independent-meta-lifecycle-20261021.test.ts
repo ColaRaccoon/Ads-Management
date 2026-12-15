@@ -27,11 +27,11 @@ test('own-account MCP support does not require direct Graph Full approval',()=>{
   assert.throws(()=>assertMetaOperatingGate('MCP',{...env,DAILY_SYNC_META_MCP_USE_CASE:'OTHER_BUSINESS'}));
   assert.throws(()=>assertMetaOperatingGate('GRAPH',{DAILY_SYNC_META_TRANSPORT:'GRAPH'}));
 });
-test('finite TTL strictly above seven days is sufficient; a permanent token is not required',async()=>{
-  for(const expiresAt of [new Date(+now-1),new Date(+now+7*DAY),new Date(NaN)])
+test('valid to the last millisecond of a finite TTL',async()=>{
+  for(const expiresAt of [new Date(+now-1),new Date(+now),new Date(NaN)])
     await assert.rejects(resolveMetaCredential({resolve:async()=>({...resolved,expiresAt})},binding,now));
-  const result=await resolveMetaCredential({resolve:async()=>({...resolved,expiresAt:new Date(+now+7*DAY+1)})},binding,now);
-  assert.equal(result.expiresAt.getTime(),+now+7*DAY+1);
+  const result=await resolveMetaCredential({resolve:async()=>({...resolved,expiresAt:new Date(+now+1)})},binding,now);
+  assert.equal(result.expiresAt.getTime(),+now+1);
 });
 test('new binding rejects substitution, extra write scope and missing MCP permission',async()=>{
   for(const patch of [{accountId:'1'},{appId:'1'},{authClass:'USER'},
@@ -71,14 +71,16 @@ async function withProtectedFixture(run:(value:{resolver:ProtectedFileMetaCreden
 }
 test('actual GCM protected backend uses app/type/account/scopes and the earlier data-access expiry',async()=>{
   await withProtectedFixture(async({resolver,calls,data})=>{
+    data.data_access_expires_at=Math.floor(Date.now()/1000)+3600;
     const credential=await resolver.resolve(binding,new AbortController().signal);
     assert.equal(credential.expiresAt.getTime(),Number(data.data_access_expires_at)*1000);
     assert.deepEqual(calls,['debug_token','me','act_2138525300002203']);
   });
 });
-test('revoked, short-lived or overprivileged token stops before account reads',async()=>{
+test('revoked, expired or overprivileged token stops before account reads',async()=>{
   for(const change of [{is_valid:false},{type:'USER'},{app_id:'0'},
-    {data_access_expires_at:Math.floor(Date.now()/1000)+7*86400},
+    {expires_at:Math.floor(Date.now()/1000)},
+    {data_access_expires_at:Math.floor(Date.now()/1000)},
     {scopes:['ads_read','ads_mcp_management','ads_management']}]){
     await withProtectedFixture(async({resolver,calls,data})=>{
       Object.assign(data,change);
