@@ -46,7 +46,7 @@ export function definitionEndDayOffset(definition: ScheduleDefinition): 1 | 7 {
 }
 
 export function scheduledRunDayCount(input: ScheduledRunIdentity): 1 | 7 {
-  if (/^recovery:\d{4}-\d\d-\d\d:\d{13}$/.test(input.requestKey ?? "")) return 1;
+  if (/^recovery:(?:g2:)?\d{4}-\d\d-\d\d:\d{13}$/.test(input.requestKey ?? "")) return 1;
   const definition = runDefinition(input);
   return definition ? definitionCadenceDays(input.provider ?? "", definition) : input.provider === "CAFE24" ? 1 : 7;
 }

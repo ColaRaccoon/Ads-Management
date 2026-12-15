@@ -16,6 +16,9 @@ export type GoogleCampaignRow = {
   campaignId: string; campaignName: string; channelType: string;
   costMicros: bigint; impressions: bigint; clicks: bigint;
   creativeMetrics?: GoogleCampaignCreatives;
+  // Performance Max has asset groups instead of ad_group_ad rows. Keep the
+  // proof through publication without inventing ad IDs or ad-level metrics.
+  assetGroupMetrics?: Array<{ id: string; costMicros: bigint; impressions: bigint; clicks: bigint }>;
 };
 export type GoogleDaySnapshot = {
   rows: GoogleCampaignRow[]; pageCount: number; accountCostMicros: bigint;
@@ -46,6 +49,21 @@ function text(value: unknown, max: number) {
     throw new ProviderFailure("FIELD_UNSUPPORTED", false);
   return value;
 }
+export function validAssetGroupTotals(campaign: GoogleCampaignRow) {
+  const groups = campaign.assetGroupMetrics;
+  if (campaign.channelType !== "PERFORMANCE_MAX" || campaign.creativeMetrics !== undefined ||
+      !Array.isArray(groups) || groups.length > 10000) return false;
+  const seen = new Set<string>();
+  let cost = 0n, impressions = 0n, clicks = 0n;
+  for (const group of groups) {
+    if (!/^\d{1,20}$/.test(group.id) || seen.has(group.id) ||
+        [group.costMicros, group.impressions, group.clicks].some(v => typeof v !== "bigint" || v < 0n || v > INT64_MAX)) return false;
+    seen.add(group.id);
+    cost += group.costMicros; impressions += group.impressions; clicks += group.clicks;
+  }
+  return cost === campaign.costMicros && impressions === campaign.impressions && clicks === campaign.clicks;
+}
+
 function parseRow(raw: unknown, day: string): GoogleCampaignRow {
   const row = object(raw), campaign = object(row.campaign);
   const metrics = row.metrics == null ? {} : object(row.metrics);
@@ -150,7 +168,24 @@ export class GoogleAdsClient {
     if (campaignCost !== accountCostMicros)
       throw new ProviderFailure("RECONCILIATION_FAILED", false, null, requestId);
     // Fetch and reconcile all child facts before publishing any part of this day.
-    const creatives = await this.fetchCreatives(input, rows);
+    const pmax = new Map(rows.filter(row => row.channelType === "PERFORMANCE_MAX").map(row => [row.campaignId, row]));
+    if (pmax.size) {
+      const groups = await this.searchAll(input, "SELECT segments.date, campaign.id, asset_group.id, " +
+        "metrics.cost_micros, metrics.impressions, metrics.clicks FROM asset_group " +
+        `WHERE segments.date = '${input.day}' AND campaign.advertising_channel_type = 'PERFORMANCE_MAX'`);
+      requestId = groups.requestId ?? requestId;
+      for (const campaign of pmax.values()) campaign.assetGroupMetrics = [];
+      for (const raw of groups.rows) {
+        const row = object(raw), parent = pmax.get(text(object(row.campaign).id, 20));
+        if (!parent || object(row.segments).date !== input.day) throw new ProviderFailure("RECONCILIATION_FAILED", false);
+        const metrics = object(row.metrics ?? {});
+        parent.assetGroupMetrics!.push({ id: text(object(row.assetGroup).id, 20),
+          costMicros: int64(metrics.costMicros), impressions: int64(metrics.impressions), clicks: int64(metrics.clicks) });
+      }
+      for (const campaign of pmax.values())
+        if (!validAssetGroupTotals(campaign)) throw new ProviderFailure("RECONCILIATION_FAILED", false);
+    }
+    const creatives = await this.fetchCreatives(input, rows.filter(row => !pmax.has(row.campaignId)));
     requestId = creatives.requestId ?? requestId;
     return { rows, pageCount: campaigns.pageCount, accountCostMicros,
       currencyCode, timeZone, requestId };

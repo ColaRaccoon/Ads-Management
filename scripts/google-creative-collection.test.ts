@@ -46,3 +46,42 @@ test("canonical writer rechecks child totals before opening publication", async 
   await assert.rejects(writer.publish({ runId: "run", connectionId: "connection", generation: 1n, metricDate: new Date(day), policyVersion: 1, snapshot }));
   assert.equal(calls, 0);
 });
+
+async function performanceMax(fault = "") {
+  const metrics = { costMicros: "3000000", impressions: "30", clicks: "3" };
+  const request: typeof fetch = async (_url, options) => {
+    const q = JSON.parse(String(options?.body)).query;
+    let results: unknown[] = [];
+    if (q.includes("FROM customer LIMIT")) results = [{ customer: { id: customerId, currencyCode: "KRW", timeZone: "Asia/Seoul" } }];
+    else if (q.includes("FROM customer")) results = [{ segments: { date: day }, metrics }];
+    else if (q.includes("FROM campaign")) results = [{ segments: { date: day },
+      campaign: { id: "1", name: "PMax", advertisingChannelType: "PERFORMANCE_MAX" }, metrics }];
+    else if (q.includes("FROM asset_group")) {
+      results = [1,2].map(n => ({ segments: { date: fault === "date" ? "2026-11-02" : day },
+        campaign: { id: fault === "parent" ? "2" : "1" }, assetGroup: { id: fault === "duplicate" ? "1" : String(n) },
+        metrics: { costMicros: fault === "cost" ? "1" : "1500000", clicks: String(n), impressions: "15" } }));
+      if (fault === "missing") results = [];
+    }
+    return new Response(JSON.stringify({ results }));
+  };
+  return new GoogleAdsClient({ getAccessToken: async () => "synthetic" }, request)
+    .fetchDay({customerId,day,deadlineAt:Date.now()+30000});
+}
+
+test("PMax reconciles asset groups and never creates synthetic ads", async () => {
+  const snapshot = await performanceMax();
+  assert.equal(snapshot.rows[0].assetGroupMetrics?.length, 2);
+  assert.equal(snapshot.rows[0].creativeMetrics, undefined);
+  let writes = 0;
+  const writer = new GoogleCanonicalWriterService({publishUnit: async () => { writes++; }} as never);
+  const input = {runId:"run",connectionId:"connection",generation:1n,metricDate:new Date(day),policyVersion:1,snapshot};
+  await writer.publish(input);
+  snapshot.rows[0].assetGroupMetrics![0].impressions++;
+  await assert.rejects(writer.publish(input));
+  assert.equal(writes, 1);
+});
+for (const fault of ["date","parent","duplicate","cost","missing"]) {
+  test("PMax rejects invalid asset groups: " + fault, async () => {
+    await assert.rejects(performanceMax(fault), {safeCode:"RECONCILIATION_FAILED"});
+  });
+}
