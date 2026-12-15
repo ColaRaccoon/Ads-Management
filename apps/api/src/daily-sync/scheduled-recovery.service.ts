@@ -41,7 +41,7 @@ export class ScheduledRecoveryService implements OnApplicationBootstrap, OnModul
     if (this.windowStart !== +window.start || (!this.pending.length && +now >= this.scanAfter)) {
       const { items } = await this.scheduled.warnings();
       this.pending = items.filter(row => row.warningCode === "MISSING_SCHEDULE")
-        .flatMap(row => row.missingDates.map(day => ({
+        .flatMap(row => row.recoveryDates.map(day => ({
           scheduleKey: row.scheduleKey, scheduledFor: row.scheduledFor, day
         }))).sort((a,b) => b.day.localeCompare(a.day));
       this.windowStart = +window.start;

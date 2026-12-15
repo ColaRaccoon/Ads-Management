@@ -81,7 +81,7 @@ test("worker handles new windows, checkpoint continuation, separate providers an
   const { ScheduledRecoveryService }=require("../apps/api/dist/daily-sync/scheduled-recovery.service");
   const calls=[];
   const worker=new ScheduledRecoveryService({
-    warnings:async()=>({items:["one","two","three"].map(scheduleKey=>({...target,scheduleKey,warningCode:"MISSING_SCHEDULE",missingDates:[target.day]}))}),
+    warnings:async()=>({items:["one","two","three"].map(scheduleKey=>({...target,scheduleKey,warningCode:"MISSING_SCHEDULE",recoveryDates:[target.day],missingDates:[target.day]}))}),
     recover:async x=>{calls.push(x.scheduleKey); if(x.scheduleKey==="two") throw Error("temporary"); return calls.length===1;}
   });
   for(let i=0;i<5;i++)await worker.tick();
@@ -100,4 +100,20 @@ test("production pause check stops work before provider access",async()=>{
     if(saved===undefined)delete process.env.SUPABASE_DATABASE_PROJECT_REF;
     else process.env.SUPABASE_DATABASE_PROJECT_REF=saved;
   }
+});
+
+test("a missed historical check does not replay a complete snapshot or a confirmed zero",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:+kst("08:44")});
+  const good=["META_AD","META_ADSET"].map(dataKind=>({dataKind,source:"API",metricDate:new Date("2026-12-10"),
+    lastSuccessAt:new Date("2026-12-11T02:05:00+09:00"),lastSuccessRunId:"prior",rowCount:0,state:"FAILED"}));
+  const db={sourceConnection:{findUnique:async()=>connection},syncRun:{findMany:async()=>[]},
+    sourceCoverage:{findMany:async()=>good}};
+  const s=new ScheduledSyncService(db);
+  const warnings=await s.warnings();
+  const old=warnings.items.find(x=>x.fromDate==="2026-12-10");
+  assert.deepEqual(old.missingDates,["2026-12-10"]);
+  assert.deepEqual(old.recoveryDates,[]);
+  assert.deepEqual(warnings.items.find(x=>x.fromDate==="2026-12-09").recoveryDates,["2026-12-09"]);
+  good.pop();
+  assert.deepEqual((await s.warnings()).items.find(x=>x.fromDate==="2026-12-10").recoveryDates,["2026-12-10"]);
 });
