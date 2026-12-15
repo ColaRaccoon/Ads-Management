@@ -95,11 +95,15 @@ export class ScheduledSyncService {
     if (prior?.status === "ACTION_REQUIRED" || prior?.units.some(u => u.attempts >= 3 && u.status !== "SUCCEEDED")) return false;
     // Re-read after queueing in memory. A manual repair or another worker can win.
     const completed = await this.prisma.sourceCoverage.count({ where: {
-      connectionId, metricDate, source: "API", state: { in: ["COMPLETE_ZERO", "COMPLETE_NONZERO"] },
+      // Skip old rechecks when there is already a complete published snapshot.
+      connectionId, metricDate, source: "API",
       dataKind: { in: provider === "META" ? ["META_AD", "META_ADSET"] : provider === "GOOGLE" ? ["GOOGLE_CAMPAIGN"] : ["CAFE24_ORDER"] },
-      lastSuccessAt: { gte: new Date(target.scheduledFor) }, lastSuccessRunId: { not: null },
-      lastSuccessRun: { is: { OR: [{ trigger: { in: ["MANUAL", "BACKFILL"] } },
-        { requestKey: { startsWith: "recovery:" } }, { requestKey: originalKey }] } }
+      lastSuccessRunId: { not: null }, rowCount: { not: null },
+      ...(Date.now() - Date.parse(target.scheduledFor) >= 86400000
+        ? { lastSuccessAt: { not: null } }
+        : { lastSuccessAt: { gte: new Date(target.scheduledFor) },
+            lastSuccessRun: { is: { OR: [{ trigger: { in: ["MANUAL" as const, "BACKFILL" as const] } },
+              { requestKey: { startsWith: "recovery:" } }, { requestKey: originalKey }] } } })
     } });
     if (completed === (provider === "META" ? 2 : 1)) {
       if (provider === "CAFE24") {
@@ -178,7 +182,15 @@ export class ScheduledSyncService {
             (connection.provider!=="CAFE24" || row.reconciliationStatus==="CAFE24_API_ONLY_VERIFIED" &&
               !row.warningCodes.some(code=>["CAFE24_SHADOW_NOT_PRIMARY","CAFE24_SOURCE_ACTIVATION_REQUIRED"].includes(code))) &&
             (row.state === "COMPLETE_ZERO" || row.state === "COMPLETE_NONZERO"))));
-        if (missingDates.length) items.push({ scheduleKey: definition.key, scheduledFor: slot.scheduledFor,
+        // Rechecks can fail even though the original snapshot is intact. Keep
+        // them visible in history without replaying weeks of successful days.
+        const recoveryDates = missingDates.filter(day =>
+          Date.now() - Date.parse(slot.scheduledFor) < 86400000 ||
+          !kinds.every(kind => coverage.some(row => row.dataKind === kind &&
+            row.metricDate.toISOString().slice(0, 10) === day && row.lastSuccessRunId &&
+            row.lastSuccessAt && row.rowCount != null &&
+            (connection.provider !== "CAFE24" || row.reconciliationStatus === "CAFE24_API_ONLY_VERIFIED"))));
+        if (missingDates.length) items.push({ recoveryDates, scheduleKey: definition.key, scheduledFor: slot.scheduledFor,
           fromDate: slot.fromDate, toDate: slot.toDate, id: run?.id ?? null,
           status: run?.status === "ACTION_REQUIRED" ? "ACTION_REQUIRED" : slot.deadlineAt <= new Date() ? "EXPIRED" : run?.status ?? "NOT_STARTED",
           missingDates, warningCode: slot.deadlineAt <= new Date() ? "MISSING_SCHEDULE" : "SCHEDULE_INCOMPLETE" });

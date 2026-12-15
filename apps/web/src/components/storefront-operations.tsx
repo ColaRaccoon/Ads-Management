@@ -202,7 +202,7 @@ function ScheduleWarnings() {
   const warnings = useQuery({
     ...STOREFRONT_QUERY_OPTIONS, queryKey: ["storefront-schedule-warnings"], enabled: false,
     queryFn: () => apiGet<{
-      items: { scheduleKey: string; scheduledFor: string; status: string; missingDates: string[]; warningCode: string }[];
+      items: { scheduleKey: string; scheduledFor: string; status: string; missingDates: string[]; recoveryDates: string[]; warningCode: string }[];
       history: { scheduleKey: string; truncatedEarlierWindows: boolean }[];
       automaticBackfill: boolean;
     }>("/source-coverage/schedule-warnings")
@@ -217,8 +217,8 @@ function ScheduleWarnings() {
         { key: "scheduleKey", header: "예약", render: (row) => row.scheduleKey },
         { key: "scheduled", header: "예약 시각 (한국시간)", render: (row) => storefrontTime(row.scheduledFor) },
         { key: "status", header: "결과", render: (row) => storefrontLabel(row.status) },
-        { key: "days", header: "누락 날짜", render: (row) => row.missingDates.join(", ") },
-        { key: "warning", header: "확인 사항", render: (row) => storefrontLabel(row.warningCode) }
+        { key: "days", header: "예약 미완료 날짜", render: (row) => row.missingDates.join(", ") },
+        { key: "warning", header: "확인 사항", render: (row) => !row.recoveryDates?.length ? "기존 수집 자료 있음 · 재검사 미완료" : storefrontLabel(row.warningCode) }
       ]} />
       {warnings.data.history.some((row) => row.truncatedEarlierWindows) ? <p>오래된 예약은 조회 범위 밖입니다. 전 기간 누락이 없다는 뜻이 아닙니다.</p> : null}
     </> : null}
