@@ -167,8 +167,8 @@ export function buildMetaDailyXlsxInput(report: MetaDailyXlsxReport): XlsxWorkbo
         bandCell("", "Text", fill, true)
       ));
       rows.push(padRow(salesDataRow(group.salesRow, fill), columnCount, bandCell("", "Text", fill)));
-      for (const note of salesNotes(group.salesRow)) {
-        addMergedRow(rows, merges, note, columnCount, fill, "DEFAULT");
+      if (group.salesRow.matchedSalesLineCount === 0) {
+        addMergedRow(rows, merges, "해당 기준일에 매칭된 카페24 판매 행이 없어 0 기준으로 표시합니다.", columnCount, fill, "DEFAULT");
       }
     } else {
       addMergedRow(
@@ -180,15 +180,6 @@ export function buildMetaDailyXlsxInput(report: MetaDailyXlsxReport): XlsxWorkbo
         "DEFAULT"
       );
     }
-
-    addMergedRow(
-      rows,
-      merges,
-      `광고 수정 기록 · ${report.reportDate} ${group.productName}에 등록된 기록이 없습니다.`,
-      columnCount,
-      fill,
-      "DEFAULT"
-    );
   });
 
   return {
@@ -255,6 +246,7 @@ function creativeColumnsFor(key: MetaDailyColumnKey): ExpandedCreativeColumn[] {
     case "reach":
       return [metricColumn("도달", 12, (row) => numberCell(row.totals.reach))];
     case "videoPlay3sRatePct":
+      return [];
     case "videoPlay25RatePct":
     case "videoPlay50RatePct":
     case "videoPlay75RatePct":
@@ -340,23 +332,6 @@ function salesDataRow(row: MetaDailySalesRow, fill: XlsxCellFill): XlsxCell[] {
     profitCell(row.marginKrw, fill),
     bandCell(row.marginRate, "Percent", fill)
   ];
-}
-
-function salesNotes(row: MetaDailySalesRow) {
-  const notes: string[] = [];
-  if (row.couponOrderCount > 0 || row.couponIgnoredResidualKrw > 0) {
-    notes.push(
-      `쿠폰 적용 ${formatNumber(row.couponOrderCount)}건 · 정확 ${formatNumber(row.couponExactOrderCount)}건 · ` +
-      `추정 ${formatNumber(row.couponEstimatedOrderCount)}건 · 무시 잔여 ${formatKrw(row.couponIgnoredResidualKrw)}`
-    );
-  }
-  if (row.couponUnmatchedOrderCount > 0) {
-    notes.push(`쿠폰 기록이 있으나 금액을 찾지 못한 주문 ${formatNumber(row.couponUnmatchedOrderCount)}건`);
-  }
-  if (row.matchedSalesLineCount === 0) {
-    notes.push("해당 기준일에 매칭된 카페24 판매 행이 없어 0 기준으로 표시합니다.");
-  }
-  return notes;
 }
 
 function addMergedRow(
@@ -457,14 +432,6 @@ function profitCell(value: number | null | undefined, fill: XlsxCellFill): XlsxC
 
 function salesProductLabel(row: MetaDailySalesRow) {
   return row.product?.displayName ?? row.product?.name ?? row.product?.code ?? row.productId;
-}
-
-function formatNumber(value: number) {
-  return new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 }).format(value);
-}
-
-function formatKrw(value: number) {
-  return `${formatNumber(value)}원`;
 }
 
 function isKnownNumber(value: number | null | undefined): value is number {

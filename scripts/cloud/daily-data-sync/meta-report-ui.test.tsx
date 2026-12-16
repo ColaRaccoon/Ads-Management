@@ -99,9 +99,26 @@ test("daily Excel excludes operational diagnostics without changing performance 
   assert.equal(detail[headers.indexOf("집계일수")].value, 55);
   assert.equal(detail[headers.indexOf("CPA (원)")].value, 13000);
   assert.equal(detail[headers.indexOf("Meta ROAS")].value, 2.5);
-  assert.equal(detail[headers.indexOf("3초 재생률")].value, null);
+  assert.ok(!headers.includes("3초 재생률"));
   assert.equal(detail[headers.indexOf("25% 재생률 (도달 가중)")].value, 0.25);
   assert.doesNotMatch(JSON.stringify(exported), /미확정 지표|CAMPAIGN_PAUSED|일 예산 원문|현재 접근 가능한 자산/);
+});
+
+test("daily Excel keeps coupon amounts and skips coupon and change log rows between products", () => {
+  const salesRow = {
+    productId: "p1", quantity: 4, revenueKrw: 50000, totalPaidKrw: 46000,
+    grossCostKrw: 10000, adSpendKrw: 5000, totalCostKrw: 19000,
+    marginBeforeCouponKrw: 35000, couponDeductionKrw: 4000, marginKrw: 31000, marginRate: 0.62,
+    matchedSalesLineCount: 4, couponOrderCount: 4, couponExactOrderCount: 3,
+    couponEstimatedOrderCount: 1, couponUnmatchedOrderCount: 1, couponIgnoredResidualKrw: 3148
+  };
+  const exported = buildMetaDailyXlsxInput({ ...report, productCount: 2,
+    groups: [{ ...group, salesRow }, { ...group, productName: "다음 제품" }] });
+  const cells = exported.rows.map(r => Array.isArray(r) ? r : r.cells);
+  const header = cells.findIndex(r => r.some(c => c.value === "쿠폰 차감"));
+  assert.equal(cells[header + 1][6].value, 4000);
+  assert.equal(cells[header + 2][0].value, "다음 제품");
+  assert.doesNotMatch(JSON.stringify(cells), /쿠폰 적용 \d|쿠폰 기록|광고 수정 기록/);
 });
 
 const preview = <QueryClientProvider client={new QueryClient()}>
