@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
-import { databaseUrlWithConnectionLimit } from "../common/prisma.service";
+import { databaseUrlWithConnectionLimit, verifyRollingConnections } from "../common/prisma.service";
 import { PrismaIdlePool, resolvePrismaIdleDisconnectMs } from "../common/prisma-idle";
 
 const disabledUrl = "postgresql://unified_disabled@127.0.0.1:1/unified_disabled?schema=meta_ads";
@@ -79,6 +79,7 @@ export class UnifiedRuntimePrisma extends PrismaClient implements OnModuleInit, 
         FROM pg_roles WHERE rolname=current_user`;
       if (roles.length !== 1 || Object.values(roles[0]).some(Boolean))
         throw new Error("UNIFIED_RUNTIME_REQUIRES_RESTRICTED_ROLE");
+      await verifyRollingConnections(this, "report");
     };
     try { if (this.idlePool) await this.idlePool.run(connect); else await connect(); }
     catch {
