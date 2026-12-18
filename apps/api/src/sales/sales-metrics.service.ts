@@ -62,6 +62,18 @@ type CouponMatchFilter = "EXACT" | "ESTIMATED" | "UNMATCHED" | "UNKNOWN";
 @Injectable()
 export class SalesMetricsService {
   private readonly calculator = new Cafe24SalesCalculator();
+  private readonly pendingSales = new Map<string, ReturnType<SalesMetricsService["cafe24SalesLines"]>>();
+
+  // Product performance and coupon audit use the same unscoped, read-only inputs.
+  // Never retain results after settlement or share with scoped/financial calculations.
+  private salesPageLines(range: ReturnType<typeof parseDateRange>) {
+    const key = range.from + "/" + range.to;
+    const pending = this.pendingSales.get(key);
+    if (pending) return pending;
+    const read = this.cafe24SalesLines(range).finally(() => this.pendingSales.delete(key));
+    this.pendingSales.set(key, read);
+    return read;
+  }
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -241,7 +253,7 @@ export class SalesMetricsService {
     const range = parseDateRange(query.from, query.to);
     const deliveryStatus = parseOptionalDeliveryStatusFilter(query.deliveryStatus);
     const [salesData, adCandidates] = await Promise.all([
-      this.cafe24SalesLines(range, undefined, financialProjection),
+      financialProjection ? this.cafe24SalesLines(range, undefined, true) : this.salesPageLines(range),
       this.prisma.metaAdsetDailyMetric.findMany({
         where: {
           isCurrent: true,
@@ -365,7 +377,7 @@ export class SalesMetricsService {
   async couponMatches(query: { from?: string; to?: string; status?: string }) {
     const range = parseDateRange(query.from, query.to);
     const status = parseOptionalCouponMatchFilter(query.status);
-    const salesData = await this.cafe24SalesLines(range);
+    const salesData = await this.salesPageLines(range);
     const salesLines = salesData.salesLines;
     const productIds = uniqueNonEmpty(salesLines.map(activeLineProductId));
     const couponRules = await this.findCouponRules(range, productIds);

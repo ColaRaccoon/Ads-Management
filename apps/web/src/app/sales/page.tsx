@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiGet, apiPost, rangeQuery } from "@/lib/api";
+import { readMessage, salesRead } from "./sales-read";
+import { apiPost, rangeQuery } from "@/lib/api";
 import { useRange } from "@/lib/use-range";
 import { DataTable } from "@/components/data-table";
 import { buildXlsxWorkbook, downloadXlsx } from "@/lib/xlsx";
@@ -105,20 +106,36 @@ export default function SalesPage() {
   const query = rangeQuery(range);
   const performance = useQuery({
     queryKey: ["sales-product-performance", range],
-    queryFn: () => apiGet<SalesProductPerformance>(`/sales/product-performance?${query}`)
-  });
-  const unmatched = useQuery({
-    queryKey: ["sales-cafe24-unmatched", range],
-    queryFn: () => apiGet<Cafe24UnmatchedLine[]>(`/sales/cafe24/unmatched?${query}`)
+    ...salesRead<SalesProductPerformance>(`/sales/product-performance?${query}`)
   });
   const couponMatches = useQuery({
     queryKey: ["sales-cafe24-coupon-matches", range],
-    queryFn: () => apiGet<Cafe24CouponAuditResponse>(`/sales/cafe24/coupon-matches?${query}`)
+    ...salesRead<Cafe24CouponAuditResponse>(`/sales/cafe24/coupon-matches?${query}`)
+  });
+  const unmatched = useQuery({
+    queryKey: ["sales-cafe24-unmatched", range],
+    // Start this independent detail read after either primary read settles.
+    enabled: performance.isFetched || couponMatches.isFetched,
+    ...salesRead<Cafe24UnmatchedLine[]>(`/sales/cafe24/unmatched?${query}`)
   });
   const rematch = useMutation({
     mutationFn: () => apiPost(`/sales/cafe24/rematch?${query}`, {}),
     onSuccess: () => queryClient.invalidateQueries()
   });
+
+  const reads = [
+    { label: "제품별 성과", result: performance },
+    { label: "카페24 미매칭 주문", result: unmatched },
+    { label: "쿠폰 계산 점검", result: couponMatches }
+  ];
+  const fetching = reads.some(({ result }) => result.isFetching);
+  const [delayed, setDelayed] = useState(false);
+  useEffect(() => {
+    setDelayed(false);
+    if (!fetching) return;
+    const timer = window.setTimeout(() => setDelayed(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [fetching, query]);
 
   const summary = performance.data?.summary;
   const productRows = useMemo(() => (performance.data?.rows ?? []).filter(hasSalesOrAdActivity), [performance.data?.rows]);
@@ -142,7 +159,7 @@ export default function SalesPage() {
             className="button"
             type="button"
             onClick={() => downloadSalesExcel(productRows, productTotals, summary, range)}
-            disabled={productRows.length === 0}
+            disabled={performance.isError || productRows.length === 0}
           >
             <Download size={16} />
             엑셀 출력
@@ -156,29 +173,50 @@ export default function SalesPage() {
         </div>
       </div>
 
-      <div className="warning-strip">
-        <span>판매 행 {summary?.salesLineCount ?? 0}</span>
-        <span>카페24 미매칭 {summary?.salesUnmatchedCount ?? 0}</span>
-        <span>Meta 미매칭 {summary?.adUnmatchedMetricCount ?? 0}</span>
-        <span>Meta 미매칭 광고비 {money(summary?.adUnmatchedSpendKrw)}</span>
-        <span>쿠폰 감지 주문 {number(summary?.couponDetectedOrderCount ?? 0)}</span>
-        <span>쿠폰 적용 주문 {number(summary?.couponAppliedOrderCount ?? 0)}</span>
-        <span>내부 규칙 금액 일치 {number(summary?.couponExactOrderCount ?? 0)}</span>
-        <span style={hasCouponWarning ? undefined : successSummaryStyle}>추정 일치 {number(summary?.couponEstimatedOrderCount ?? 0)}</span>
-        <span style={hasCouponWarning ? undefined : successSummaryStyle}>미적용 {number(summary?.couponUnmatchedOrderCount ?? 0)}</span>
-        <span>쿠폰 표시 미확정 {number(summary?.couponUnknownOrderCount ?? 0)}</span>
-        <span>총 쿠폰 차감 {money(summary?.couponDeductionKrw)}</span>
-        <span>무시 잔여 차이 {money(summary?.couponIgnoredResidualKrw ?? 0)}</span>
-        {(summary?.couponMissingTotalOrderCount ?? 0) > 0 ? (
-          <span>총 주문금액 누락 {number(summary?.couponMissingTotalOrderCount ?? 0)}건</span>
-        ) : null}
+      <div aria-live="polite">
+        {reads.map(({ label, result }) => {
+          const message = readMessage(result, delayed);
+          if (!message) return null;
+          const failed = result.isError && result.fetchStatus === "idle";
+          return (
+            <div className="toolbar" key={label} role={failed ? "alert" : "status"}>
+              <strong>{label}</strong>
+              <span>{message}</span>
+              {failed ? (
+                <button type="button" className="button" onClick={() => void result.refetch()}>
+                  <RefreshCw size={14} /> 다시 조회
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
+
+      {summary ? (
+        <div className="warning-strip">
+          <span>판매 행 {summary.salesLineCount}</span>
+          <span>카페24 미매칭 {summary.salesUnmatchedCount}</span>
+          <span>Meta 미매칭 {summary.adUnmatchedMetricCount}</span>
+          <span>Meta 미매칭 광고비 {money(summary.adUnmatchedSpendKrw)}</span>
+          <span>쿠폰 감지 주문 {number(summary.couponDetectedOrderCount)}</span>
+          <span>쿠폰 적용 주문 {number(summary.couponAppliedOrderCount)}</span>
+          <span>내부 규칙 금액 일치 {number(summary.couponExactOrderCount)}</span>
+          <span style={hasCouponWarning ? undefined : successSummaryStyle}>추정 일치 {number(summary.couponEstimatedOrderCount)}</span>
+          <span style={hasCouponWarning ? undefined : successSummaryStyle}>미적용 {number(summary.couponUnmatchedOrderCount)}</span>
+          <span>쿠폰 표시 미확정 {number(summary.couponUnknownOrderCount)}</span>
+          <span>총 쿠폰 차감 {money(summary.couponDeductionKrw)}</span>
+          <span>무시 잔여 차이 {money(summary.couponIgnoredResidualKrw)}</span>
+          {summary.couponMissingTotalOrderCount > 0 ? (
+            <span>총 주문금액 누락 {number(summary.couponMissingTotalOrderCount)}건</span>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="panel" style={{ marginTop: 12 }}>
         <h2>제품별 성과</h2>
         <DataTable<SalesProductRow>
           rows={productRows}
-          empty="데이터가 없습니다."
+          empty={readMessage(performance, delayed) ?? "데이터가 없습니다."}
           footer={
             productRows.length > 0 ? (
               <tr>
@@ -232,7 +270,7 @@ export default function SalesPage() {
         <h2>카페24 미매칭 주문</h2>
         <DataTable<Cafe24UnmatchedLine>
           rows={unmatched.data ?? []}
-          empty="데이터가 없습니다."
+          empty={readMessage(unmatched, delayed) ?? "데이터가 없습니다."}
           columns={[
             { key: "date", header: "일자", render: (row) => String(row.orderDate ?? "").slice(0, 10) || "-" },
             { key: "order", header: "주문번호", render: (row) => row.orderNo },
@@ -264,12 +302,9 @@ export default function SalesPage() {
             <option value="ALL">전체</option>
           </select>
         </div>
-        {couponMatches.isError ? (
-          <div className="warning-strip"><span>쿠폰 계산 점검 데이터를 불러오지 못했습니다.</span></div>
-        ) : null}
         <DataTable<Cafe24CouponAuditRow>
           rows={couponMatchRows}
-          empty={couponMatches.isLoading ? "쿠폰 계산 결과를 불러오는 중입니다." : "조건에 맞는 쿠폰 주문이 없습니다."}
+          empty={readMessage(couponMatches, delayed) ?? "조건에 맞는 쿠폰 주문이 없습니다."}
           getRowKey={(row) => row.orderNo}
           columns={[
             { key: "date", header: "주문일", render: (row) => String(row.orderDate ?? "").slice(0, 10) || "-" },
