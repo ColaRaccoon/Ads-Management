@@ -30,7 +30,7 @@ try {
     $plain|ConvertTo-SecureString -AsPlainText -Force|ConvertFrom-SecureString|Set-Content -LiteralPath $privateFile
     # Protect this file independently of inherited directory permissions.
     $acl=Get-Acl -LiteralPath $privateFile;$acl.SetAccessRuleProtection($true,$true);Set-Acl -LiteralPath $privateFile -AclObject $acl;Assert-PrivatePath $privateFile
-    $sql="BEGIN; ALTER ROLE meta_ads_unified_report LOGIN PASSWORD '$($secrets.reportPassword)' CONNECTION LIMIT 3; ALTER ROLE meta_ads_unified_worker LOGIN PASSWORD '$($secrets.workerPassword)' CONNECTION LIMIT 2; COMMIT;"
+    $sql="BEGIN; ALTER ROLE meta_ads_unified_report LOGIN PASSWORD '$($secrets.reportPassword)' CONNECTION LIMIT 6; ALTER ROLE meta_ads_unified_worker LOGIN PASSWORD '$($secrets.workerPassword)' CONNECTION LIMIT 2; COMMIT;"
     $token=Get-Phase08SupabaseCredential;$headers=@{Authorization=('Bearer '+$token)}
     $reply=Invoke-WebRequest -Uri 'https://api.supabase.com/v1/projects/iygjmosbelbosfxidqxv/database/query' -Method Post -Headers $headers -Body (@{query=$sql}|ConvertTo-Json -Compress) -ContentType application/json -MaximumRedirection 0 -TimeoutSec 30 -SkipHttpErrorCheck
     # Never persist API error text: the statement contains generated passwords.

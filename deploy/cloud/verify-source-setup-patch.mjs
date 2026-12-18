@@ -32,6 +32,7 @@ if (profile === 'reporting') {
   expected.add('sales/sales-metrics.service.js');
   expected.add('common/source-read-policy.js');
   expected.add('common/api-exception.filter.js');
+  expected.add('common/prisma.service.js');
   expected.add('domain/cafe24-coupon-line-allocation.js');
   expected.add('domain/cafe24-coupon-line-allocation.test.js');
   // Reviewed Coupang upload batching and non-blocking manual-sales excess.
