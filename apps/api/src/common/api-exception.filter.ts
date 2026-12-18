@@ -55,6 +55,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
         requestId,
         status,
         code: safeHttp?.code ?? parserError?.code ?? prismaError?.code ?? "INTERNAL_SERVER_ERROR",
+        prismaCode: exception instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(exception.code)
+          ? exception.code : undefined,
         errorType: safeLogText(
           exception instanceof Error ? exception.constructor.name : typeof exception,
           80

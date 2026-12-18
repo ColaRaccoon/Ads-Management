@@ -30,6 +30,8 @@ if (profile === 'reporting') {
   expected.add('daily-sync/cafe24-option-projection.js');
   // Reviewed additive worker entry reuses the native sales/coupon calculators; HTTP formulas remain unchanged.
   expected.add('sales/sales-metrics.service.js');
+  expected.add('common/source-read-policy.js');
+  expected.add('common/api-exception.filter.js');
   expected.add('domain/cafe24-coupon-line-allocation.js');
   expected.add('domain/cafe24-coupon-line-allocation.test.js');
   // Reviewed Coupang upload batching and non-blocking manual-sales excess.

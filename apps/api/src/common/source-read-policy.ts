@@ -181,7 +181,7 @@ async function validatedSourceApiDays(client: PrismaService | Prisma.Transaction
         FROM cafe24_order_lines l
         LEFT JOIN source_record_links r ON r.record_id = l.id
           AND r.connection_id = l.connection_id
-          AND r.data_kind::text = 'CAFE24_ORDER' AND r.source::text = 'API'
+          AND r.data_kind = 'CAFE24_ORDER' AND r.source = 'API'
           AND r.record_table = 'cafe24_order_lines' AND r.is_current = true
         LEFT JOIN cafe24_order_api_versions v ON v.connection_id = l.connection_id
           AND v.canonical_key_hash = r.canonical_key_hash AND v.version = r.version
@@ -191,7 +191,7 @@ async function validatedSourceApiDays(client: PrismaService | Prisma.Transaction
         WHERE l.connection_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
           AND l.order_date >= ${earliest.toISOString().slice(0, 10)}::date
           AND l.order_date <= ${latest.toISOString().slice(0, 10)}::date
-          AND l.source::text = 'API' AND l.is_current = true
+          AND l.source = 'API' AND l.is_current = true
         GROUP BY l.connection_id, l.order_date`)
     ]);
     const counts = new Map(currentCounts.map((row) =>
