@@ -1,5 +1,5 @@
-import { archivedOrphan, withArchivedOrphan, countsDiffer, withArchivedCounts } from "./meta-count-review";
-import { exactSpendOrphan, projectInactiveOrphans } from "./meta-review";
+import { archivedOrphan, withArchivedOrphans, countsDiffer, withArchivedCounts } from "./meta-count-review";
+import { exactSpendOrphans, projectInactiveOrphans } from "./meta-review";
 import { metaSpendWithinTolerance, metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { META_REPORTING_FIELDS, metaReportingFields, isReportingProfile, MetaReportingMeasurement } from "../domain/meta-reporting-measurements";
 import { markMetaFailureStage, metaReconciliationFailure, MetaReconciliationReason } from "./meta-failure-diagnostic";
@@ -204,7 +204,7 @@ export class MetaMcpAdsClient extends MetaDayReader {
             error.safeCode !== "RECONCILIATION_FAILED" || error.diagnosticCode === "CAPTURE_INVALID") throw error;
         await input.archiveMismatch(raw);
         const projected = projectInactiveOrphans(raw);
-        return withArchivedOrphan(exactSpendOrphan(projected)?.adId, () => withArchivedCounts(() => normalize(projected)));
+        return withArchivedOrphans(exactSpendOrphans(projected)?.links, () => withArchivedCounts(() => normalize(projected)));
       }
     } catch(error) {
       if(error!==null && (typeof error==="object"||typeof error==="function"))attachMetaCapture(error,metaCaptureSummary(raw,metaMcpFingerprint(raw)));

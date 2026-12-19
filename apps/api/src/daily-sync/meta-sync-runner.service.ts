@@ -197,9 +197,7 @@ export class MetaSyncRunnerService {
               this.logger.warn(JSON.stringify({event:"META_RAW_SAVED",runId,day:unit.unitKey,
                 rows:archive.receipt.rows, exactSpend:archive.receipt.orphan?.spend,
                 missingSets:raw.missingParentIds?.adset.length, missingCampaigns:raw.missingParentIds?.campaign.length,
-                orphanMetrics:raw.levels.ad.filter(row=>raw.missingParentIds?.adset.includes(String(row.adset_id))).slice(0,1)
-                  .map(row=>({spend:(row.amount_spent as {value:string}).value,impressions:row.impressions,clicks:row.clicks,
-                    linkClicks:row.link_click,purchases:row.omni_purchase})),
+                verifiedMissingLinks:archive.receipt.orphan?.count ?? 0,
                 inactiveOrphans:archive.receipt.excluded, hash:archive.receipt.hash}));
             }} : {}) });
           failureStage = "META_NORMALIZE";
