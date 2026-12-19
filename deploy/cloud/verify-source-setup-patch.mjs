@@ -63,7 +63,7 @@ if (profile === 'reporting') {
     // User-approved daily purchase L1 limit of two; source counts and warnings retained.
     'domain/meta-purchase-reconciliation.js',
     'daily-sync/meta-mcp-residual-proof.js',
-    'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',
+    'daily-sync/meta-review.js', 'daily-sync/meta-count-review.js', 'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',
     'domain/meta-current-metadata.js', 'domain/meta-reporting-measurements.js', 'domain/meta-video-metrics.js',
     'metrics/meta-ad-metrics-read.service.js', 'metrics/meta-creative-lifetimes.js']) expected.add(name);
   // Google is an additive, reviewed feature in the reporting image. Keep each
@@ -179,7 +179,7 @@ async function verifyBaselineFiles(directory) {
   }
 }
 await verifyBaselineFiles(baseline);
-if (expected.size) throw Error('Expected patch changes missing');
+if (expected.size) throw Error('Expected patch changes missing ' + [...expected].join(','));
 const protectedUnchanged = Object.fromEntries(Object.entries(protectedLegacy).map(([group, entries]) => {
   entries.sort(([a], [b]) => a.localeCompare(b));
   return [group, { files: entries.length, sha256: createHash('sha256').update(JSON.stringify(entries)).digest('hex') }];

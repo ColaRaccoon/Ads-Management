@@ -1,3 +1,4 @@
+import { countsDiffer } from "./meta-count-review";
 import { metaSpendWithinTolerance, metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -102,7 +103,7 @@ function nullBasicParentProjection(wire:MetaMcpWireSnapshot){
   }
   for(const f of metrics){const expected=p[f]===null?0n:count(p[f],f);
    for(const [rows,relation]of [[children,"CHILDREN"],[descendants,"DESCENDANTS"]] as const){const observed=total(rows,f);
-    if(observed!==expected)stop("HIERARCHY_METRIC_TOTAL",{...context(p,level,f),relation,expected:expected.toString(),observed:observed.toString(),delta:(observed-expected).toString()},f==="link_click"?"LINK_TOTALS":pairs.some(([c])=>c===f)?"PURCHASE_TOTALS":"BASIC_TOTALS");
+    if(countsDiffer(p,f,observed,expected))stop("HIERARCHY_METRIC_TOTAL",{...context(p,level,f),relation,expected:expected.toString(),observed:observed.toString(),delta:(observed-expected).toString()},f==="link_click"?"LINK_TOTALS":pairs.some(([c])=>c===f)?"PURCHASE_TOTALS":"BASIC_TOTALS");
    }
   }
  };

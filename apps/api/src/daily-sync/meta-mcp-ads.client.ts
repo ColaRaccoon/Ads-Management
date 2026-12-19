@@ -1,3 +1,5 @@
+import { countsDiffer, withArchivedCounts } from "./meta-count-review";
+import { projectInactiveOrphans } from "./meta-review";
 import { metaSpendWithinTolerance, metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { META_REPORTING_FIELDS, metaReportingFields, isReportingProfile, MetaReportingMeasurement } from "../domain/meta-reporting-measurements";
 import { markMetaFailureStage, metaReconciliationFailure, MetaReconciliationReason } from "./meta-failure-diagnostic";
@@ -136,7 +138,7 @@ export function normalizeMetaMcpSnapshot(input: unknown, proofInput?:unknown,cat
     const imps=wire.levels[level].reduce((s,r)=>s+BigInt(integer(r.impressions,true)),0n);
     const links=wire.levels[level].reduce((s,r)=>s+BigInt(integer(r.link_click)),0n);
     const clicks=wire.levels[level].reduce((s,r)=>s+BigInt(integer(r.clicks)),0n);
-    if (!metaSpendWithinTolerance(sum,spend(account)) || imps!==BigInt(integer(account.impressions,true)) || links!==BigInt(integer(account.link_click))||clicks!==BigInt(integer(account.clicks))) fail("RECONCILIATION_FAILED","BASIC_TOTALS");
+    if (!metaSpendWithinTolerance(sum,spend(account)) || countsDiffer(account,"impressions",imps,BigInt(integer(account.impressions,true))) || links!==BigInt(integer(account.link_click))||countsDiffer(account,"clicks",clicks,BigInt(integer(account.clicks)))) fail("RECONCILIATION_FAILED","BASIC_TOTALS");
     for(const row of wire.levels[level]){integer(row.reach);fixedDecimal(row.frequency,12,6);}
   }
   for (const adset of wire.levels.adset) {const parent=campaigns.get(adset.campaign_id);if(!parent||parent.name!==adset.campaign_name)fail("RECONCILIATION_FAILED","PARENT_IDENTITY");}
@@ -155,8 +157,8 @@ export function normalizeMetaMcpSnapshot(input: unknown, proofInput?:unknown,cat
   const adsets=wire.levels.adset.map(row=>{
     const campaign=campaigns.get(row.campaign_id)!;const children=ads.filter(r=>r.adsetId===row.id);
     if(!metaSpendWithinTolerance(children.reduce((s,r)=>s.plus(r.spendUsd),new Prisma.Decimal(0)),spend(row)) ||
-      children.reduce((s,r)=>s+BigInt(r.impressions),0n)!==BigInt(integer(row.impressions,true)) ||
-      children.reduce((s,r)=>s+BigInt(r.inlineLinkClicks),0n)!==BigInt(integer(row.link_click))||children.reduce((s,r)=>s+BigInt(r.clicksAll!),0n)!==BigInt(integer(row.clicks))) fail("RECONCILIATION_FAILED","BASIC_TOTALS");
+      countsDiffer(row,"impressions",children.reduce((s,r)=>s+BigInt(r.impressions),0n),BigInt(integer(row.impressions,true))) ||
+      children.reduce((s,r)=>s+BigInt(r.inlineLinkClicks),0n)!==BigInt(integer(row.link_click))||countsDiffer(row,"clicks",children.reduce((s,r)=>s+BigInt(r.clicksAll!),0n),BigInt(integer(row.clicks)))) fail("RECONCILIATION_FAILED","BASIC_TOTALS");
     const currentMetadata=metadata(campaign,row,null,evidence,derivedParentAdsets.has(row.id as string));
     if(spendWarning&&currentMetadata.sourceContext)currentMetadata.sourceContext.spendReconciliation=spendReconciliation;
     const result:MetaApiAdset={...common(row),campaignId:row.campaign_id as string,campaignName:row.campaign_name as string,
@@ -164,8 +166,8 @@ export function normalizeMetaMcpSnapshot(input: unknown, proofInput?:unknown,cat
     result.sourceRevision=hash({accountId:wire.accountId,day:wire.day,transport:"MCP",protocolVersion:"2025-06-18",row:result});result.metadataObservedAt=observed;return result;
   });
   for(const campaign of wire.levels.campaign){const children=ads.filter(r=>r.campaignId===campaign.id);
-    if(!metaSpendWithinTolerance(children.reduce((s,r)=>s.plus(r.spendUsd),new Prisma.Decimal(0)),spend(campaign))||children.reduce((s,r)=>s+BigInt(r.impressions),0n)!==BigInt(integer(campaign.impressions,true))||
-      children.reduce((s,r)=>s+BigInt(r.inlineLinkClicks),0n)!==BigInt(integer(campaign.link_click))||children.reduce((s,r)=>s+BigInt(r.clicksAll!),0n)!==BigInt(integer(campaign.clicks)))fail("RECONCILIATION_FAILED","BASIC_TOTALS");}
+    if(!metaSpendWithinTolerance(children.reduce((s,r)=>s.plus(r.spendUsd),new Prisma.Decimal(0)),spend(campaign))||countsDiffer(campaign,"impressions",children.reduce((s,r)=>s+BigInt(r.impressions),0n),BigInt(integer(campaign.impressions,true)))||
+      children.reduce((s,r)=>s+BigInt(r.inlineLinkClicks),0n)!==BigInt(integer(campaign.link_click))||countsDiffer(campaign,"clicks",children.reduce((s,r)=>s+BigInt(r.clicksAll!),0n),BigInt(integer(campaign.clicks))))fail("RECONCILIATION_FAILED","BASIC_TOTALS");}
   return {ads,adsets,pageCount:wire.pageCount,accountSpendUsd:spend(account),currencyCode:"USD",timeZone:account.timezone_name as string,requestId:null,transport:"MCP",protocolVersion:"2025-06-18",
     settings:{actionReportTime:CONTEXT,attributionWindows:[]}};
 }
@@ -184,18 +186,28 @@ export class MetaMcpAdsClient extends MetaDayReader {
   async fetchDay(provided:MetaDayReadInput):Promise<MetaDaySnapshot> {
     const input=Object.freeze({...provided});assertMetaOperatingGate("MCP");
     if(input.settings.actionReportTime!==CONTEXT||input.settings.attributionWindows.length!==0||Object.keys(input.settings).some(k=>!["actionReportTime","attributionWindows"].includes(k)))fail("ATTRIBUTION_MISMATCH");
-    const wire=await this.reader.fetchDay({accountId:input.accountId,day:input.day,accessToken:input.accessToken,deadlineAt:input.deadlineAt,
+    const raw=await this.reader.fetchDay({accountId:input.accountId,day:input.day,accessToken:input.accessToken,deadlineAt:input.deadlineAt,
       clientConversationId:this.catalog.client_conversation_id as string,catalog:this.catalog,reporting:this.reporting,allowUnverifiedIdentityCapture:true,profile:"REPORTING_V4"});
-    try {
+    const normalize = (wire: MetaMcpWireSnapshot) => {
     assertMetaOperatingGate("MCP");selectMetaMcpDay(wire);
     const needsProof=metaMcpNeedsLinkProof(wire);
     if(Date.now()>input.deadlineAt)fail("DEADLINE_EXCEEDED");
     const proof=needsProof?createMetaMcpResidualProof(wire,this.catalog):undefined;
     const normalized=normalizeMetaMcpPurchaseSnapshot(wire,{version:1,transport:"META_ADS_MCP",linkProof:proof,purchaseProof:createMetaMcpPurchaseResidualProof(wire,this.catalog)},this.catalog);
     if(Date.now()>input.deadlineAt)fail("DEADLINE_EXCEEDED");assertMetaOperatingGate("MCP");
-    attachMetaCapture(normalized,metaCaptureSummary(wire,metaMcpFingerprint(wire)));return normalized;
+    attachMetaCapture(normalized,metaCaptureSummary(raw,metaMcpFingerprint(raw)));return normalized;
+    };
+    try {
+      try { return normalize(raw); }
+      catch (error) {
+        if (!input.archiveMismatch || !(error instanceof ProviderFailure) ||
+            error.safeCode !== "RECONCILIATION_FAILED" || error.diagnosticCode === "CAPTURE_INVALID") throw error;
+        await input.archiveMismatch(raw);
+        const projected = projectInactiveOrphans(raw);
+        return withArchivedCounts(() => normalize(projected));
+      }
     } catch(error) {
-      if(error!==null && (typeof error==="object"||typeof error==="function"))attachMetaCapture(error,metaCaptureSummary(wire,metaMcpFingerprint(wire)));
+      if(error!==null && (typeof error==="object"||typeof error==="function"))attachMetaCapture(error,metaCaptureSummary(raw,metaMcpFingerprint(raw)));
       markMetaFailureStage(error,"META_NORMALIZE"); throw error;
     }
   }

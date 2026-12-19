@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {metaPurchaseWire} from './meta-day-batch.fixtures.mjs';
 import {MetaMcpWireReader,metaMcpFields} from '../../../apps/api/src/daily-sync/meta-mcp-wire-reader.ts';
-import {attachMetaCapture,metaCaptureSummary,getMetaFailureEvidence} from '../../../apps/api/src/daily-sync/meta-failure-evidence.ts';
+import {createRequire} from 'node:module';
+const {attachMetaCapture,metaCaptureSummary,getMetaFailureEvidence}=createRequire(import.meta.url)('../../../apps/api/src/daily-sync/meta-failure-evidence.ts');
 import {metaMcpFingerprint} from '../../../apps/api/src/daily-sync/meta-mcp-capture.ts';
 function fixture(mode='complete'){
  const wire=metaPurchaseWire(),levels=Object.keys(wire.levels),profile='PURCHASE_V1',fields=metaMcpFields(profile),calls=[];

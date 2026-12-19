@@ -1,3 +1,4 @@
+import { countsDiffer } from "./meta-count-review";
 import { isReportingProfile } from "../domain/meta-reporting-measurements";
 import {metaPurchaseHierarchyEvidence, MetaPurchaseReconciliation} from "../domain/meta-purchase-reconciliation";
 import { metaSpendWithinTolerance } from "../domain/meta-spend-reconciliation";
@@ -60,7 +61,7 @@ function deriveParentZeros(wire:MetaMcpWireSnapshot,selected:ReturnType<typeof s
   // Tolerance must never authorize replacing a missing parent count with zero.
   if(!children.some(row=>row[COUNT]===null))return children;
   assertPurchaseTotal(parent,total(children,COUNT),level==="campaign"?"ad_account":"campaign","CHILDREN");
-  if(!metaSpendWithinTolerance(children.reduce((sum,row)=>sum.plus(spend(row)),new Prisma.Decimal(0)),spend(parent))||["impressions","clicks","link_click"].some(field=>total(children,field)!==integer(parent[field])))fail("BASIC_TOTALS");
+  if(!metaSpendWithinTolerance(children.reduce((sum,row)=>sum.plus(spend(row)),new Prisma.Decimal(0)),spend(parent))||["impressions","clicks","link_click"].some(field=>countsDiffer(parent,field,total(children,field),integer(parent[field]))))fail("BASIC_TOTALS");
   return children.map(row=>{if(row[COUNT]!==null)return row;if(row[VALUE]!==null)fail();targets.push({level,id:row.id as string,rawCount:null,rawValue:null,basis:"DERIVED_PURCHASE_ZERO_RESIDUAL"});return {...row,[COUNT]:"0",[VALUE]:{value:"0.0000",unit:"USD"}};});
  };
  const campaigns=infer(account,wire.levels.campaign,"campaign");
@@ -95,7 +96,7 @@ function derive(capture:unknown,catalog:unknown){
   assertPurchaseTotal(parent,total(children),level,"CHILDREN",allowOne);assertPurchaseTotal(parent,known,level,"DESCENDANTS",allowOne);
   const coreCount=(rows:Json[],field:string)=>rows.reduce((n,r)=>n+(r[field]===null?0n:integer(r[field])),0n);
   const coreSpend=(r:Json)=>{if(!object(r.amount_spent)||r.amount_spent.unit!=="USD"||typeof r.amount_spent.value!=="string")fail();return new Prisma.Decimal(r.amount_spent.value);};
-  if(!metaSpendWithinTolerance(children.reduce((n,r)=>n.plus(coreSpend(r)),new Prisma.Decimal(0)),coreSpend(parent))||["impressions","clicks","link_click"].some(f=>coreCount(children,f)!==integer(parent[f])||coreCount(descendants,f)!==integer(parent[f])))fail("BASIC_TOTALS");
+  if(!metaSpendWithinTolerance(children.reduce((n,r)=>n.plus(coreSpend(r)),new Prisma.Decimal(0)),coreSpend(parent))||["impressions","clicks","link_click"].some(f=>countsDiffer(parent,f,coreCount(children,f),integer(parent[f]))||countsDiffer(parent,f,coreCount(descendants,f),integer(parent[f]))))fail("BASIC_TOTALS");
   const knownValue=descendants.filter(r=>r[VALUE]!==null).reduce((s,r)=>s.plus(metaMcpPurchaseValue(r)),new Prisma.Decimal(0)),parentValue=metaMcpPurchaseValue(parent);
   parentProof.push({level,id:parent.id,childIdsFingerprint:metaMcpFingerprint(children.map(r=>r.id).sort()),parentCount:parentCount.toString(),knownCount:known.toString(),residualCount:(parentCount-known).toString(),nullPurchaseAdCount:descendants.filter(r=>r[COUNT]===null).length,parentValueUsd:parentValue.toFixed(4),knownAdValueUsd:knownValue.toFixed(4),valueDifferenceUsd:parentValue.minus(knownValue).toFixed(4)});
  };

@@ -91,6 +91,7 @@ export class CanonicalApiWriterService {
   ) { this.cafe24Writer = new Cafe24CanonicalWriterService(prisma, foundation); }
 
   async publishMetaDay(input: Omit<PublishHeader, "policyVersion"> & {
+    metaReceipt?: import("./meta-review").MetaReceipt;
     adPolicyVersion: number; adsetPolicyVersion: number;
     expectedCredentialRef: string; expectedCredentialExpiresAt: Date;
     expectedMetaTransport?: "GRAPH" | "MCP";nullBasicParentProjection?:MetaMcpNullBasicProjection;
@@ -165,7 +166,8 @@ export class CanonicalApiWriterService {
     }
     return this.foundation.publishUnit({
       runId: input.runId, generation: input.generation, unitKey: day,
-      metricDate: input.metricDate, checkpointValue: input.checkpointValue,
+      metricDate: input.metricDate, checkpointValue: input.metaReceipt?.key ?? input.checkpointValue,
+      metaReceipt:input.metaReceipt,
       ...(spendEvidence?{metaSpendReconciliation:spendEvidence}:{}),
       ...(purchaseReconciliation?{metaPurchaseReconciliation:purchaseReconciliation}:{}),
       slices: [
