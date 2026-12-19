@@ -35,7 +35,11 @@ export function recoveryScope(target: RecoveryTarget, connection: {
     syncError("RUN_LIMIT_EXCEEDED");
   // A new Google capture includes asset-group validation. Never inherit
   // a terminal failure produced by the old ad-only collector.
-  const prefix = connection.provider === "GOOGLE" ? "recovery:g2:" : "recovery:";
+  // The new Meta collector can archive mismatches. Give only yesterday's
+  // missing report a fresh recovery key, shared by daily and weekly scans.
+  const yesterday = new Date(window.start.getTime() + offset - day).toISOString().slice(0,10);
+  const prefix = connection.provider === "GOOGLE" ? "recovery:g2:" :
+    connection.provider === "META" && target.day === yesterday ? "recovery:m2:" : "recovery:";
   return { requestKey: prefix + target.day + ":" + window.start.getTime(), deadline: window.end };
 }
 
