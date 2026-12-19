@@ -182,6 +182,14 @@ export class SyncRunsController {
     return run;
   }
 
+  @Get(":id/meta-review")
+  @RequirePermissions("imports.manage")
+  @HeavyOperation()
+  reviewMeta(@Param() params: IdParam, @Query("day") day:string) {
+    if (typeof day !== "string") syncError("ACCOUNT_SCOPE_MISMATCH",400);
+    return this.meta.review(params.id,day);
+  }
+
   @Post(":id/resume")
   @RequirePermissions("imports.manage")
   @HttpCode(HttpStatus.ACCEPTED)

@@ -20,6 +20,7 @@ export class ScheduledSyncService {
     private readonly google: GoogleSyncRunnerService, private readonly cafe24: Cafe24SyncRunnerService,
     private readonly meta: MetaSyncRunnerService, private readonly exchangeRates: ExchangeRatesService) {}
 
+  private readonly checkedArchives = new Set<string>();
   private async scope(input: { scheduleKey: string; scheduledFor: string }, executing = false) {
     assertEnabled();
     if (executing && process.env.DAILY_SYNC_SCHEDULE_ENABLED !== "true") syncError("PROVIDER_UNAVAILABLE", 503);
@@ -92,7 +93,20 @@ export class ScheduledSyncService {
       if (provider === "CAFE24") await reconcileCafe24ScheduledDay(this.prisma, connectionId, target.day, prior.id);
       return false;
     }
-    if (prior?.status === "ACTION_REQUIRED" || prior?.units.some(u => u.attempts >= 3 && u.status !== "SUCCEEDED")) return false;
+    if (prior?.status === "ACTION_REQUIRED" || prior?.units.some(u => u.attempts >= 3 && u.status !== "SUCCEEDED")) {
+      // Verify the durable copy once after retries end, including after restart.
+      if (provider === "META" && prior.units?.some(u=>u.checkpointValue?.startsWith("meta-review/")) &&
+          !this.checkedArchives.has(prior.id)) {
+        const review = await this.meta.review(prior.id,target.day);
+        if (this.checkedArchives.size >= 128) this.checkedArchives.clear();
+        this.checkedArchives.add(prior.id);
+        console.info(JSON.stringify({event:"META_RAW_VERIFIED",runId:prior.id,day:target.day,
+          published:review.published, levels:review.levels.map(({level,rows,spend})=>({
+            level,rows:rows.length,spend,missingParents:rows.filter(r=>r.missing).length
+          }))}));
+      }
+      return false;
+    }
     // Re-read after queueing in memory. A manual repair or another worker can win.
     const completed = await this.prisma.sourceCoverage.count({ where: {
       // Skip old rechecks when there is already a complete published snapshot.

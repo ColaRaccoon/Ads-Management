@@ -182,7 +182,8 @@ test('creative quartiles weight ad/day reach and exclude undelivered rows, while
   assert.equal(aggregateMetaVideoMetrics([{ ...first, videoPlay25Count: 0 }], 'creative').videoPlay25RatePct, 0);
   assert.equal(aggregateMetaVideoMetrics([idle], 'creative').videoPlay25RatePct, null);
 });
-import { archiveMetaDay, projectInactiveOrphans } from '../../../apps/api/src/daily-sync/meta-review.ts';
+import { Readable } from "node:stream";
+import { archiveMetaDay, projectInactiveOrphans, readMetaReview } from '../../../apps/api/src/daily-sync/meta-review.ts';
 import { createRequire } from 'node:module';
 const { withArchivedCounts } = createRequire(import.meta.url)('../../../apps/api/src/daily-sync/meta-count-review.ts');
 import { gunzipSync } from 'node:zlib';
@@ -196,12 +197,20 @@ test('archive includes all raw rows, projected inactive orphan does not alter so
  const original=structuredClone(wire);
  assert.throws(()=>normalize(input));
  const scope={accountId:wire.accountId,day:wire.day,zone:wire.levels.ad_account[0].timezone_name,currency:'USD',runId:'test'};
- let writes=0;
+ let writes=0, saved;
  const store={put:async ({body,expectedHashSha256})=>{
-   writes++;assert.deepEqual(JSON.parse(gunzipSync(body)),original);
+   writes++;saved=body;assert.deepEqual(JSON.parse(gunzipSync(body)),original);
    return {size:body.length,hash:expectedHashSha256};
  }};
  const receipt=await archiveMetaDay(store,wire,scope);
+ const read={getStream:async()=>({stream:Readable.from([saved]),size:saved.length})};
+ const review=await readMetaReview(read,receipt.key,scope.runId,scope.day,scope.accountId);
+ assert.equal(review.levels[3].rows[1].missing,true);
+ assert.equal(review.levels[3].spend,"10.0000");
+ assert.equal(JSON.stringify(review).includes(wire.clientConversationId),false);
+ await assert.rejects(readMetaReview(read,receipt.key,scope.runId,scope.day,"0"));
+ saved[0]^=1;
+ await assert.rejects(readMetaReview(read,receipt.key,scope.runId,scope.day,scope.accountId));
  assert.equal(receipt.excluded,1);assert.equal(receipt.rows,3);
  for(const bad of [{accountId:'0'},{day:'2026-01-01'},{currency:'KRW'},{zone:'invalid'}])
    await assert.rejects(archiveMetaDay(store,wire,{...scope,...bad}));

@@ -1,6 +1,6 @@
 import { ConfigService } from "@nestjs/config";
 import { configuredFileStorage } from "../storage/configured-file-storage";
-import { archiveMetaDay, MetaReceipt } from "./meta-review";
+import { archiveMetaDay, readMetaReview, MetaReceipt } from "./meta-review";
 import { HttpException, Injectable, Logger } from "@nestjs/common";
 import { getMetaFailureEvidence } from "./meta-failure-evidence";
 import { SourceDataKind, SourceKind, SourceProvider, SyncRunStatus } from "@prisma/client";
@@ -84,6 +84,20 @@ export class MetaSyncRunnerService {
   constructor(private readonly prisma: PrismaService, private readonly foundation: SyncFoundationService,
     private readonly client: MetaDayReader, private readonly writer: CanonicalApiWriterService,
     private readonly resolver: MetaCredentialResolver) {}
+
+  async review(runId:string, day:string) {
+    assertEnabled();
+    parseIsoDate(day);
+    const unit = await this.prisma.runUnit.findUnique({where:{runId_unitKey:{runId,unitKey:day}},
+      include:{run:{include:{connection:true}}}});
+    const source = unit?.run.connection;
+    if (!source || source.provider !== SourceProvider.META || !unit?.checkpointValue?.startsWith("meta-review/") ||
+        !accountAllowlist().has(accountKey(source.provider,source.externalAccountId,source.shopKey)))
+      syncError("ACCOUNT_SCOPE_MISMATCH",400);
+    const data = await readMetaReview(configuredFileStorage(new ConfigService(),"uploads"),
+      unit.checkpointValue,runId,day,source.externalAccountId);
+    return {...data,published:unit.publishedCount};
+  }
 
   async execute(runId: string, options?: { maxUnits: number; deadlineAt: number }) {
     assertEnabled();
