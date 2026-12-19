@@ -1,14 +1,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-// Only enter during a second, synchronous normalization after durable archival.
-// Repeated proof checks of the same discrepancy count once.
-const orphan = new AsyncLocalStorage<string>();
-export function withArchivedOrphan<T>(adId:string|undefined, normalize:()=>T) {
-  return adId ? orphan.run(adId,normalize) : normalize();
+import { createHash } from "node:crypto";
+
+type AdLink = { adId:string; adsetId:string; campaignId:string };
+function linkKey(row: AdLink) {
+  return JSON.stringify([row.adId, row.adsetId, row.campaignId]);
+}
+
+// Keep audit receipts bounded and independent of provider row order.
+export function missingLinkDigest(rows: AdLink[]) {
+  return createHash("sha256").update(JSON.stringify(rows.map(linkKey).sort())).digest("hex");
+}
+
+const orphanLinks = new AsyncLocalStorage<ReadonlySet<string>>();
+export function withArchivedOrphans<T>(links: AdLink[] | undefined, normalize:()=>T) {
+  return orphanLinks.run(new Set(links?.map(linkKey)), normalize);
 }
 export function archivedOrphan(row:Record<string,unknown>) {
-  return typeof row.id === "string" && orphan.getStore() === row.id;
+  return orphanLinks.getStore()?.has(linkKey({
+    adId:String(row.id), adsetId:String(row.adset_id), campaignId:String(row.campaign_id)
+  })) ?? false;
 }
+
+// Repeated proof checks of the same discrepancy count once.
 const review = new AsyncLocalStorage<Set<string>>();
 export function withArchivedCounts<T>(normalize: () => T) {
   return review.run(new Set<string>(), normalize);

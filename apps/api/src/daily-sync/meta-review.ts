@@ -1,3 +1,4 @@
+import { missingLinkDigest } from "./meta-count-review";
 import { createHash } from "node:crypto";
 import { metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { Prisma } from "@prisma/client";
@@ -8,7 +9,7 @@ import { validateMetaMcpCapture } from "./meta-mcp-capture";
 import type { MetaMcpWireSnapshot } from "./meta-mcp-wire-reader";
 import { metaReconciliationFailure } from "./meta-failure-diagnostic";
 
-export type MetaReceipt = { key: string; hash: string; rows: number; excluded: number; orphan?: ReturnType<typeof exactSpendOrphan> };
+export type MetaReceipt = { key: string; hash: string; rows: number; excluded: number; orphan?: NonNullable<ReturnType<typeof exactSpendOrphans>>["evidence"] };
 type Row = Record<string, unknown>;
 
 function inactive(row: Row) {
@@ -30,22 +31,33 @@ export function projectInactiveOrphans(raw: MetaMcpWireSnapshot) {
   const ad = raw.levels.ad.filter(row => !missing.has(String(row.adset_id)) || !inactive(row));
   if (!ad.length || ad.length === raw.levels.ad.length) return raw;
   const remaining = [...raw.levels.adset,...ad];
+  const setIds = new Set(ad.map(row=>row.adset_id));
   return {...raw, levels:{...raw.levels, ad}, missingParentIds:{
-    adset: [...missing].filter(id => ad.some(row => row.adset_id === id)),
+    adset: [...missing].filter(id => setIds.has(id)),
     campaign: (raw.missingParentIds?.campaign ?? []).filter(id => remaining.some(row => row.campaign_id === id))
   }};
 }
 
-// The ad keeps its own provider identity. No adset metric is generated from it.
-export function exactSpendOrphan(wire:MetaMcpWireSnapshot) {
-  if (wire.profile !== "REPORTING_V4" || wire.missingParentIds?.adset.length !== 1 ||
+// Preserve every provider ad identity without creating an adset metric.
+export function exactSpendOrphans(wire: MetaMcpWireSnapshot) {
+  if (wire.profile !== "REPORTING_V4" || !wire.missingParentIds?.adset.length ||
       !wire.levels.adset.length || !wire.levels.campaign.length) return;
-  const [setId] = wire.missingParentIds.adset;
-  const ads = wire.levels.ad.filter(row=>row.adset_id===setId);
-  if (ads.length !== 1 || !wire.levels.campaign.some(c=>c.id===ads[0].campaign_id && c.name===ads[0].campaign_name)) return;
+  const missing = new Set(wire.missingParentIds.adset);
+  const campaigns = new Map(wire.levels.campaign.map(row => [row.id,row.name]));
+  const parents = new Map<string,unknown>();
+  const links = [];
+  for (const row of wire.levels.ad) {
+    const adsetId = String(row.adset_id);
+    if (!missing.has(adsetId)) continue;
+    if (!campaigns.has(row.campaign_id) || campaigns.get(row.campaign_id) !== row.campaign_name ||
+        (parents.has(adsetId) && parents.get(adsetId) !== row.campaign_id)) return;
+    parents.set(adsetId,row.campaign_id);
+    links.push({adId:String(row.id), adsetId, campaignId:String(row.campaign_id)});
+  }
+  if (parents.size !== missing.size) return;
   const totals = metaSpendHierarchyEvidence(wire.levels,wire.day);
   if ([totals.adSpendUsd,totals.adsetSpendUsd,totals.campaignSpendUsd].some(v=>v!==totals.accountSpendUsd)) return;
-  return {adId:String(ads[0].id),setId,day:wire.day,spend:totals.accountSpendUsd};
+  return {links, evidence:{count:links.length, digest:missingLinkDigest(links), day:wire.day, spend:totals.accountSpendUsd}};
 }
 
 export async function archiveMetaDay(storage: FileStorage, raw: MetaMcpWireSnapshot,
@@ -59,9 +71,10 @@ export async function archiveMetaDay(storage: FileStorage, raw: MetaMcpWireSnaps
   const key = ["meta-review",scope.runId,wire.day,hash+".json.gz"].join("/");
   const stored = await storage.put({key,body,expectedHashSha256:hash});
   if (stored.hash !== hash || stored.size !== body.length) throw new Error("META_ARCHIVE_INTEGRITY");
+  const projected = projectInactiveOrphans(wire);
   return {key,hash,rows:wire.levels.ad.length + wire.levels.adset.length,
-    excluded:wire.levels.ad.length - projectInactiveOrphans(wire).levels.ad.length,
-    orphan: exactSpendOrphan(projectInactiveOrphans(wire))};
+    excluded:wire.levels.ad.length - projected.levels.ad.length,
+    orphan: exactSpendOrphans(projected)?.evidence};
 }
 
 export async function readMetaReview(storage: FileStorage, key: string, runId: string, day: string, accountId: string) {

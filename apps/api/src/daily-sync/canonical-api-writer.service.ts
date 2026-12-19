@@ -1,3 +1,4 @@
+import { missingLinkDigest } from "./meta-count-review";
 import {validMetaPurchaseReconciliation} from "../domain/meta-purchase-reconciliation";
 import { validMetaSpendReconciliation } from "../domain/meta-spend-reconciliation";
 import { beginMetaDayBatch } from "./meta-day-batch";
@@ -135,11 +136,11 @@ export class CanonicalApiWriterService {
     if (reportingTimes.size > 1) invalid("Meta action reporting times differ within the API day.");
     const orphan = input.metaReceipt?.orphan;
     const missing = input.ads.filter(row => !adsetKeys.has(businessKey(input.connectionId,day,row.adsetId)));
-    if (orphan ? input.expectedMetaTransport!=="MCP" || orphan.day!==day || missing.length!==1 ||
-        missing[0].adId!==orphan.adId || missing[0].adsetId!==orphan.setId : missing.length!==0)
+    if (orphan ? input.expectedMetaTransport!=="MCP" || orphan.day!==day || !missing.length ||
+        missing.length!==orphan.count || missingLinkDigest(missing)!==orphan.digest : missing.length!==0)
       invalid("Meta ad has no matching adset in the complete API day.");
     const adsetById = new Map(input.adsets.map((row) => [row.adsetId, row]));
-    if (input.ads.some((row) => row!==missing[0] && adsetById.get(row.adsetId)?.campaignId !== row.campaignId))
+    if (input.ads.some((row) => adsetById.has(row.adsetId) && adsetById.get(row.adsetId)?.campaignId !== row.campaignId))
       invalid("Meta ad and adset campaign identities differ in the complete API day.");
     const spendByAdset = new Map<string, Prisma.Decimal>();
     for (const row of input.ads) spendByAdset.set(row.adsetId,
