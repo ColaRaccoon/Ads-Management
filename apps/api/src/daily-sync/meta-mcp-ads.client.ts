@@ -1,5 +1,5 @@
-import { countsDiffer, withArchivedCounts } from "./meta-count-review";
-import { projectInactiveOrphans } from "./meta-review";
+import { archivedOrphan, withArchivedOrphan, countsDiffer, withArchivedCounts } from "./meta-count-review";
+import { exactSpendOrphan, projectInactiveOrphans } from "./meta-review";
 import { metaSpendWithinTolerance, metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { META_REPORTING_FIELDS, metaReportingFields, isReportingProfile, MetaReportingMeasurement } from "../domain/meta-reporting-measurements";
 import { markMetaFailureStage, metaReconciliationFailure, MetaReconciliationReason } from "./meta-failure-diagnostic";
@@ -144,8 +144,8 @@ export function normalizeMetaMcpSnapshot(input: unknown, proofInput?:unknown,cat
   for (const adset of wire.levels.adset) {const parent=campaigns.get(adset.campaign_id);if(!parent||parent.name!==adset.campaign_name)fail("RECONCILIATION_FAILED","PARENT_IDENTITY");}
   const ads=wire.levels.ad.map(row=>{
     const adset=sets.get(row.adset_id),campaign=campaigns.get(row.campaign_id);
-    if(!adset||!campaign||adset.campaign_id!==row.campaign_id||adset.name!==row.adset_name||campaign.name!==row.campaign_name)fail("RECONCILIATION_FAILED","PARENT_IDENTITY");
-    const currentMetadata=metadata(campaign,adset,row,evidence,derivedIds.has(row.id as string));
+    if(!campaign||campaign.name!==row.campaign_name||(!adset ? !archivedOrphan(row) : adset.campaign_id!==row.campaign_id||adset.name!==row.adset_name))fail("RECONCILIATION_FAILED","PARENT_IDENTITY");
+    const currentMetadata=metadata(campaign,adset??{},row,evidence,derivedIds.has(row.id as string));
     if(spendWarning&&currentMetadata.sourceContext)currentMetadata.sourceContext.spendReconciliation=spendReconciliation;
     const result:MetaApiAd={...common(row),campaignId:row.campaign_id as string,campaignName:row.campaign_name as string,
       adsetId:row.adset_id as string,adsetName:row.adset_name as string,adId:row.id as string,adName:row.name as string,creative:parser.parse(row.name as string),
@@ -204,7 +204,7 @@ export class MetaMcpAdsClient extends MetaDayReader {
             error.safeCode !== "RECONCILIATION_FAILED" || error.diagnosticCode === "CAPTURE_INVALID") throw error;
         await input.archiveMismatch(raw);
         const projected = projectInactiveOrphans(raw);
-        return withArchivedCounts(() => normalize(projected));
+        return withArchivedOrphan(exactSpendOrphan(projected)?.adId, () => withArchivedCounts(() => normalize(projected)));
       }
     } catch(error) {
       if(error!==null && (typeof error==="object"||typeof error==="function"))attachMetaCapture(error,metaCaptureSummary(raw,metaMcpFingerprint(raw)));

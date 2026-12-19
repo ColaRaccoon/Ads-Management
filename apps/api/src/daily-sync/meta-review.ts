@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { Prisma } from "@prisma/client";
 import { gzipSync, gunzipSync } from "node:zlib";
 import type { FileStorage } from "../storage/file-storage";
@@ -7,7 +8,7 @@ import { validateMetaMcpCapture } from "./meta-mcp-capture";
 import type { MetaMcpWireSnapshot } from "./meta-mcp-wire-reader";
 import { metaReconciliationFailure } from "./meta-failure-diagnostic";
 
-export type MetaReceipt = { key: string; hash: string; rows: number; excluded: number };
+export type MetaReceipt = { key: string; hash: string; rows: number; excluded: number; orphan?: ReturnType<typeof exactSpendOrphan> };
 type Row = Record<string, unknown>;
 
 function inactive(row: Row) {
@@ -35,6 +36,18 @@ export function projectInactiveOrphans(raw: MetaMcpWireSnapshot) {
   }};
 }
 
+// The ad keeps its own provider identity. No adset metric is generated from it.
+export function exactSpendOrphan(wire:MetaMcpWireSnapshot) {
+  if (wire.profile !== "REPORTING_V4" || wire.missingParentIds?.adset.length !== 1 ||
+      !wire.levels.adset.length || !wire.levels.campaign.length) return;
+  const [setId] = wire.missingParentIds.adset;
+  const ads = wire.levels.ad.filter(row=>row.adset_id===setId);
+  if (ads.length !== 1 || !wire.levels.campaign.some(c=>c.id===ads[0].campaign_id && c.name===ads[0].campaign_name)) return;
+  const totals = metaSpendHierarchyEvidence(wire.levels,wire.day);
+  if ([totals.adSpendUsd,totals.adsetSpendUsd,totals.campaignSpendUsd].some(v=>v!==totals.accountSpendUsd)) return;
+  return {adId:String(ads[0].id),setId,day:wire.day,spend:totals.accountSpendUsd};
+}
+
 export async function archiveMetaDay(storage: FileStorage, raw: MetaMcpWireSnapshot,
   scope: { runId:string; accountId:string; day:string; currency:string|null; zone:string|null }) {
   const wire = validateMetaMcpCapture(raw);
@@ -47,7 +60,8 @@ export async function archiveMetaDay(storage: FileStorage, raw: MetaMcpWireSnaps
   const stored = await storage.put({key,body,expectedHashSha256:hash});
   if (stored.hash !== hash || stored.size !== body.length) throw new Error("META_ARCHIVE_INTEGRITY");
   return {key,hash,rows:wire.levels.ad.length + wire.levels.adset.length,
-    excluded:wire.levels.ad.length - projectInactiveOrphans(wire).levels.ad.length};
+    excluded:wire.levels.ad.length - projectInactiveOrphans(wire).levels.ad.length,
+    orphan: exactSpendOrphan(projectInactiveOrphans(wire))};
 }
 
 export async function readMetaReview(storage: FileStorage, key: string, runId: string, day: string, accountId: string) {

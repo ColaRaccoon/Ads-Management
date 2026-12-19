@@ -236,3 +236,33 @@ test('bounded count review keeps independent source values and never leaks into 
  input.wire.levels.ad[0].impressions='102';
  assert.throws(()=>withArchivedCounts(()=>normalize(input)));
 });
+test("one missing set with four exact spend totals preserves both source levels and never invents a set",async()=>{
+ const {withArchivedOrphan}=createRequire(import.meta.url)('../../../apps/api/src/daily-sync/meta-count-review.ts');
+ const {exactSpendOrphan}=createRequire(import.meta.url)('../../../apps/api/src/daily-sync/meta-review.ts');
+ const input=fixture("REPORTING_V4"),{wire}=input;
+ const ad=structuredClone(wire.levels.ad[0]);
+ Object.assign(ad,{id:"888",adset_id:"999",adset_name:"ABSENT_ADSET",clicks:"0",impressions:"0",reach:"0",frequency:"0",link_click:"0"});
+ ad.amount_spent.value="0";
+ wire.levels.ad.push(ad);wire.missingParentIds.adset=["999"];
+ const orphan=exactSpendOrphan(wire);
+ assert.equal(orphan.adId,"888");
+ assert.throws(()=>normalize(input));
+ const day=withArchivedOrphan(orphan.adId,()=>normalize(input));
+ assert.equal(day.ads.length,2);assert.equal(day.adsets.length,1);
+ assert.equal(day.ads[1].adsetId,"999");assert.equal(day.ads[1].outboundClicks,7);
+ assert.equal(day.adsets[0].spendUsd,"10.0000");
+ const writer=new CanonicalApiWriterService({}, {publishUnit:async p=>p.slices.map(s=>s.totalAmount.toString())},{},{},{});
+ const publish={...day,connectionId:"11111111-1111-4111-8111-111111111111",metricDate:new Date(wire.day),expectedMetaTransport:"MCP"};
+ const old={...process.env};
+ try{
+ process.env.DAILY_SYNC_META_TRANSPORT="MCP";process.env.DAILY_SYNC_META_MCP_USE_CASE="OWN_ACCOUNT_INTERNAL_REPORTING";
+ await assert.rejects(()=>writer.publishMetaDay(publish));
+ assert.deepEqual(await writer.publishMetaDay({...publish,metaReceipt:{orphan}}),["10","10"]);
+ await assert.rejects(()=>writer.publishMetaDay({...publish,metaReceipt:{orphan:{...orphan,spend:"9"}}}));
+ }finally{process.env=old;}
+ for(const level of Object.keys(wire.levels)){
+   const bad=structuredClone(wire);bad.levels[level][0].amount_spent.value="10.0001";
+   assert.equal(exactSpendOrphan(bad),undefined);
+ }
+ wire.levels.ad.push({...ad,id:"889"});assert.equal(exactSpendOrphan(wire),undefined);
+});

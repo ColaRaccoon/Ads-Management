@@ -39,7 +39,7 @@ export function recoveryScope(target: RecoveryTarget, connection: {
   // missing report a fresh recovery key, shared by daily and weekly scans.
   const yesterday = new Date(window.start.getTime() + offset - day).toISOString().slice(0,10);
   const prefix = connection.provider === "GOOGLE" ? "recovery:g2:" :
-    connection.provider === "META" && target.day === yesterday ? "recovery:m2:" : "recovery:";
+    connection.provider === "META" && target.day === yesterday ? "recovery:m3:" : "recovery:";
   return { requestKey: prefix + target.day + ":" + window.start.getTime(), deadline: window.end };
 }
 

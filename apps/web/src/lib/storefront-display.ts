@@ -63,6 +63,7 @@ const LABELS: Record<string, string> = {
   STALE_CONNECTION: "다른 작업에서 연결 상태가 변경되었습니다. 새로고침한 뒤 다시 선택하세요.",
   SYNC_IN_PROGRESS: "수집이 진행 중입니다. 완료 후 중지·재개를 다시 선택하세요.",
   META_RAW_REVIEW_REQUIRED: "메타 원본을 저장했습니다. 불일치 항목 검토 후 집계에 반영합니다.",
+  META_MISSING_ADSET_EXACT_SPEND: "광고 1건의 상위 광고세트가 누락됐습니다. 네 단계의 광고비가 일치해 광고세트 원본으로 집계했습니다.",
   META_INACTIVE_ORPHANS_ARCHIVED: "상위 광고세트가 없는 무실적 광고는 원본에만 보관했습니다.",
   META_COUNT_DIFFERENCE_ARCHIVED: "노출·클릭 수에 소폭 차이가 있어 각 단계의 원본 수치를 반영했습니다.",
   RECONCILIATION_FAILED: "원본 데이터가 일치하지 않아 집계 반영을 보류했습니다.",
