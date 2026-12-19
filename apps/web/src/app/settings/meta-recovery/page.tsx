@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { MetaReview } from "./meta-review";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PermissionPage } from "@/components/permission-page";
 import { apiGet, apiPost, apiErrorMessage } from "@/lib/api";
@@ -8,10 +9,16 @@ import { apiGet, apiPost, apiErrorMessage } from "@/lib/api";
 type Connection = { id: string; provider: string; displayName: string; externalAccountId: string; enabled: boolean; accessState: string };
 type Run = { id: string; status: string; rowsFetched: number; rowsPublished: number; safeErrorCode: string | null };
 type Attempt = { connectionId: string; day: string; requestKey: string; runId?: string };
-const terminal = new Set(["SUCCEEDED", "FAILED", "ACTION_REQUIRED", "CANCELLED"]);
+const terminal = new Set(["SUCCEEDED", "FAILED", "PARTIAL", "ACTION_REQUIRED", "CANCELLED"]);
 
 export default function MetaRecoveryPage() {
-  return <PermissionPage permission="imports.manage"><Recovery /></PermissionPage>;
+  const [view,setView]=useState<{runId:string;day:string}|null>(null);
+  useEffect(()=>{
+    const params=new URLSearchParams(window.location.search);
+    const runId=params.get("review")??"",day=params.get("day")??"";
+    if(/^[a-f0-9-]{36}$/.test(runId) && /^\d{4}-\d\d-\d\d$/.test(day)) setView({runId,day});
+  },[]);
+  return <PermissionPage permission="imports.manage">{view?<MetaReview {...view}/>:<Recovery />}</PermissionPage>;
 }
 
 function Recovery() {
@@ -62,7 +69,8 @@ function Recovery() {
       {(error || connections.error) && <p role="alert">{error || "광고 계정을 불러오지 못했습니다."}</p>}
       {run && <div aria-live="polite">
         <p>실행 ID: {run.id}</p><p>상태: {run.status}</p>
-        <p>조회 행: {run.rowsFetched} · 저장 행: {run.rowsPublished}</p>
+        <p>조회 행: {run.rowsFetched} · 집계 반영 행: {run.rowsPublished}</p>
+        {run.status==="PARTIAL" && run.rowsFetched>0 && <a href={`/settings/meta-recovery?review=${run.id}&day=${attempt?.day}`}>수집 원본 검토</a>}
         {run.safeErrorCode && <p>오류: {run.safeErrorCode}</p>}
         {run.status === "SUCCEEDED" && <a href={`/dashboard?from=${attempt?.day}&to=${attempt?.day}`}>수집 날짜 대시보드 확인</a>}
       </div>}

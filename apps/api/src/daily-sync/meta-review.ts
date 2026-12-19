@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { Prisma } from "@prisma/client";
+import { gzipSync, gunzipSync } from "node:zlib";
 import type { FileStorage } from "../storage/file-storage";
 import { META_REPORTING_FIELDS } from "../domain/meta-reporting-measurements";
 import { validateMetaMcpCapture } from "./meta-mcp-capture";
@@ -47,4 +48,37 @@ export async function archiveMetaDay(storage: FileStorage, raw: MetaMcpWireSnaps
   if (stored.hash !== hash || stored.size !== body.length) throw new Error("META_ARCHIVE_INTEGRITY");
   return {key,hash,rows:wire.levels.ad.length + wire.levels.adset.length,
     excluded:wire.levels.ad.length - projectInactiveOrphans(wire).levels.ad.length};
+}
+
+export async function readMetaReview(storage: FileStorage, key: string, runId: string, day: string, accountId: string) {
+  const hash = key.split("/").pop()?.split(".")[0];
+  if (!hash || !/^[a-f0-9]{64}$/.test(hash) || key !== ["meta-review",runId,day,hash+".json.gz"].join("/"))
+    throw metaReconciliationFailure("CAPTURE_INVALID");
+  const file = await storage.getStream(key);
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const part of file.stream) {
+    const chunk = Buffer.from(part);
+    bytes += chunk.length;
+    if (bytes > 24*1024*1024) throw metaReconciliationFailure("CAPTURE_INVALID");
+    chunks.push(chunk);
+  }
+  const body = Buffer.concat(chunks);
+  if (bytes !== file.size || createHash("sha256").update(body).digest("hex") !== hash)
+    throw metaReconciliationFailure("CAPTURE_INVALID");
+  const wire = validateMetaMcpCapture(JSON.parse(gunzipSync(body,{maxOutputLength:48*1024*1024}).toString()));
+  if (wire.day !== day || wire.accountId !== accountId || wire.moneyUnits.join() !== "USD")
+    throw metaReconciliationFailure("CAPTURE_INVALID");
+  const missing = new Set(wire.missingParentIds?.adset);
+  const campaigns = new Set(wire.missingParentIds?.campaign);
+  const levels = (["ad_account","campaign","adset","ad"] as const).map(level => {
+    const rows = wire.levels[level].map(row => ({
+      id: row.id, name: row.name, set: row.adset_name ?? null, campaign:row.campaign_name ?? null,
+      spend: (row.amount_spent as Row).value as string, impressions:row.impressions, clicks:row.clicks,
+      purchases:row.omni_purchase, linkClicks:row.link_click,
+      missing: missing.has(String(row.adset_id)) || campaigns.has(String(row.campaign_id))
+    }));
+    return {level, rows, spend: rows.reduce((sum,row)=>sum.plus(row.spend),new Prisma.Decimal(0)).toFixed(4)};
+  });
+  return {day,observedAt:wire.observedAtUtc,levels};
 }

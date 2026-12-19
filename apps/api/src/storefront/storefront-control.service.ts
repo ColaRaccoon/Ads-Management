@@ -19,10 +19,11 @@ export class StorefrontControlService {
       orderBy: [{ startedAt: { sort: "desc", nulls: "first" } }, { nextAttemptAt: "desc" }, { id: "desc" }], skip: (page - 1) * 50, take: 51,
       select: { id: true, fromDate: true, toDate: true, trigger: true, status: true,
         startedAt: true, finishedAt: true, safeErrorCode: true, attemptCount: true,
+        units:{where:{checkpointValue:{startsWith:"meta-review/"}},select:{unitKey:true}},
         rowsFetched: true, rowsPublished: true, nextAttemptAt: true, requestKey: true } });
     const visible = rows.slice(0, 50);
     const failures = await collectionFailures(this.prisma, visible.filter(row => row.safeErrorCode).map(row => row.id));
-    return { items: visible.map(({ requestKey, ...row }) => ({ ...row,
+    return { items: visible.map(({ requestKey, units, ...row }) => ({ ...row, reviewDays:units?.map(unit=>unit.unitKey) ?? [],
       recovery: requestKey.startsWith("recovery:"), failureReason: failures.get(row.id) ?? null })), nextPage: rows.length > 50 ? page + 1 : null };
   }
 

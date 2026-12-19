@@ -184,7 +184,8 @@ export function ConnectionOperations({ connection, canManageImports, canManageSe
       {history.isError ? <p role="alert">이력을 확인하지 못했습니다.</p> : null}
       <DataTable rows={history.data?.items ?? []} getRowKey={(row) => row.id} columns={[
         { key: "period", header: "수집 범위", render: (row) => `${row.fromDate.slice(0, 10)} ~ ${row.toDate.slice(0, 10)}` },
-        { key: "status", header: "결과", render: (row) => storefrontLabel(row.status) },
+        { key: "status", header: "결과", render: (row) => <>{storefrontLabel(row.status)}
+          {row.reviewDays?.map(day=><div key={day}><a href={`/settings/meta-recovery?review=${row.id}&day=${day}`}>{day} 수집 원본</a></div>)}</> },
         { key: "mode", header: "실행 구분", render: (row) => row.recovery ? "자동 복구" : row.trigger === "SCHEDULED" ? "예약" : "수동" },
         { key: "time", header: "시도 / 종료", render: (row) => <>{storefrontTime(row.startedAt ?? row.createdAt)}<br />{storefrontTime(row.finishedAt)}</> },
         { key: "error", header: "확인 사항", render: (row) => row.safeErrorCode ? row.failureReason ?? storefrontLabel(row.safeErrorCode) : "—" }
@@ -217,6 +218,7 @@ function ScheduleWarnings() {
         { key: "scheduleKey", header: "예약", render: (row) => row.scheduleKey },
         { key: "scheduled", header: "예약 시각 (한국시간)", render: (row) => storefrontTime(row.scheduledFor) },
         { key: "status", header: "결과", render: (row) => storefrontLabel(row.status) },
+
         { key: "days", header: "예약 미완료 날짜", render: (row) => row.missingDates.join(", ") },
         { key: "warning", header: "확인 사항", render: (row) => !row.recoveryDates?.length ? "기존 수집 자료 있음 · 재검사 미완료" : storefrontLabel(row.warningCode) }
       ]} />

@@ -34,6 +34,7 @@ export type StorefrontSummary = {
   warningCodes: string[];
 };
 export type StorefrontRun = {
+  reviewDays?: string[];
   id: string; fromDate: string; toDate: string; status: string; trigger: string;
   createdAt?: string; startedAt: string | null; finishedAt: string | null;
   safeErrorCode: string | null; failureReason?: string | null; recovery?: boolean;
