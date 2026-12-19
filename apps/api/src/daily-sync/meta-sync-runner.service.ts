@@ -1,3 +1,5 @@
+import { selectCurrentSourceRows } from "../common/source-read-policy";
+import { Prisma } from "@prisma/client";
 import { ConfigService } from "@nestjs/config";
 import { configuredFileStorage } from "../storage/configured-file-storage";
 import { archiveMetaDay, readMetaReview, MetaReceipt } from "./meta-review";
@@ -99,6 +101,21 @@ export class MetaSyncRunnerService {
     return {...data,published:unit.publishedCount};
   }
 
+  private async verifyPublishedSpend(runId:string,connectionId:string,metricDate:Date) {
+    const rows = await this.prisma.metaAdsetDailyMetric.findMany({where:{metricDate,isCurrent:true},
+      select:{id:true,connectionId:true,metricDate:true,source:true,uploadBatchId:true,syncRunId:true,
+        importVersion:true,sourceRevision:true,metaAdsetId:true,spendUsd:true,product:{select:{isActive:true}}}});
+    const selected = (await selectCurrentSourceRows(this.prisma,SourceDataKind.META_ADSET,rows,r=>r.metricDate))
+      .filter(row=>row.connectionId===connectionId && row.source===SourceKind.API);
+    const rate = await this.prisma.exchangeRate.findFirst({where:{rateDate:metricDate,provider:"KOREA_EXIM",
+      baseCurrency:"USD",quoteCurrency:"KRW"},select:{rate:true}});
+    const usd = selected.reduce((n,r)=>n.plus(r.spendUsd),new Prisma.Decimal(0));
+    const unmatched=selected.filter(r=>!r.product?.isActive).reduce((n,r)=>n.plus(r.spendUsd),new Prisma.Decimal(0));
+    this.logger.log(JSON.stringify({event:"META_SPEND_READBACK",runId,day:metricDate.toISOString().slice(0,10),
+      adsets:selected.length,distinct:new Set(selected.map(r=>r.metaAdsetId)).size,usd:usd.toFixed(4),
+      unmatchedUsd:unmatched.toFixed(4),krw:rate?usd.times(rate.rate).toFixed(2):null}));
+  }
+
   async execute(runId: string, options?: { maxUnits: number; deadlineAt: number }) {
     assertEnabled();
     const transport = configuredMetaTransport();
@@ -178,7 +195,12 @@ export class MetaSyncRunnerService {
                 currency:run.connection.currencyCode, zone:run.connection.timeZone
               });
               this.logger.warn(JSON.stringify({event:"META_RAW_SAVED",runId,day:unit.unitKey,
-                rows:archive.receipt.rows, inactiveOrphans:archive.receipt.excluded, hash:archive.receipt.hash}));
+                rows:archive.receipt.rows, exactSpend:archive.receipt.orphan?.spend,
+                missingSets:raw.missingParentIds?.adset.length, missingCampaigns:raw.missingParentIds?.campaign.length,
+                orphanMetrics:raw.levels.ad.filter(row=>raw.missingParentIds?.adset.includes(String(row.adset_id))).slice(0,1)
+                  .map(row=>({spend:(row.amount_spent as {value:string}).value,impressions:row.impressions,clicks:row.clicks,
+                    linkClicks:row.link_click,purchases:row.omni_purchase})),
+                inactiveOrphans:archive.receipt.excluded, hash:archive.receipt.hash}));
             }} : {}) });
           failureStage = "META_NORMALIZE";
           assertMetaOperatingGate(transport);
@@ -194,6 +216,10 @@ export class MetaSyncRunnerService {
             expectedCredentialExpiresAt: credential.expiresAt,
             expectedMetaTransport: transport,
             pageCount: snapshot.pageCount });
+          // Readback is informational. A failed read must never retry a committed write.
+          if (archive.receipt || run.requestKey.startsWith("recovery:m3:"))
+            await this.verifyPublishedSpend(runId,claim.connectionId,metricDate)
+              .catch(()=>this.logger.warn("META_SPEND_READBACK_FAILED"));
           this.logger.log(JSON.stringify({event:"META_DAY_SUCCEEDED",runId,day:unit.unitKey,
             ads:snapshot.ads.length,adsets:snapshot.adsets.length,
             ...(snapshot.ads[0]?.currentMetadata?.sourceContext?.purchaseMeasurement?.purchaseCountReconciliation?{purchaseWarning:"META_PURCHASE_DIFFERENCE_WITHIN_2",purchaseCountReconciliation:snapshot.ads[0].currentMetadata.sourceContext.purchaseMeasurement.purchaseCountReconciliation}:{}),

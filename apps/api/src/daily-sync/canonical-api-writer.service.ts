@@ -133,10 +133,13 @@ export class CanonicalApiWriterService {
       reportingTimes.add(row.actionReportTime.trim());
     }
     if (reportingTimes.size > 1) invalid("Meta action reporting times differ within the API day.");
-    if (input.ads.some((row) => !adsetKeys.has(businessKey(input.connectionId, day, row.adsetId))))
+    const orphan = input.metaReceipt?.orphan;
+    const missing = input.ads.filter(row => !adsetKeys.has(businessKey(input.connectionId,day,row.adsetId)));
+    if (orphan ? input.expectedMetaTransport!=="MCP" || orphan.day!==day || missing.length!==1 ||
+        missing[0].adId!==orphan.adId || missing[0].adsetId!==orphan.setId : missing.length!==0)
       invalid("Meta ad has no matching adset in the complete API day.");
     const adsetById = new Map(input.adsets.map((row) => [row.adsetId, row]));
-    if (input.ads.some((row) => adsetById.get(row.adsetId)?.campaignId !== row.campaignId))
+    if (input.ads.some((row) => row!==missing[0] && adsetById.get(row.adsetId)?.campaignId !== row.campaignId))
       invalid("Meta ad and adset campaign identities differ in the complete API day.");
     const spendByAdset = new Map<string, Prisma.Decimal>();
     for (const row of input.ads) spendByAdset.set(row.adsetId,
@@ -144,6 +147,7 @@ export class CanonicalApiWriterService {
     const absoluteAdsetDifference=input.adsets.reduce((n,row)=>n.plus((spendByAdset.get(row.adsetId)??new Prisma.Decimal(0)).minus(row.spendUsd).abs()),new Prisma.Decimal(0));
     const adSpend = input.ads.reduce((sum, row) => sum.plus(row.spendUsd), new Prisma.Decimal(0));
     const adsetSpend = input.adsets.reduce((sum, row) => sum.plus(row.spendUsd), new Prisma.Decimal(0));
+    if(orphan && (!adSpend.eq(orphan.spend) || !adsetSpend.eq(orphan.spend))) syncError("RECONCILIATION_FAILED");
     const spendEvidence=input.ads[0]?.currentMetadata?.sourceContext?.spendReconciliation??input.adsets[0]?.currentMetadata?.sourceContext?.spendReconciliation;
     if(spendEvidence){
       if(input.expectedMetaTransport!=="MCP"||!validMetaSpendReconciliation(spendEvidence)||spendEvidence.day!==day||

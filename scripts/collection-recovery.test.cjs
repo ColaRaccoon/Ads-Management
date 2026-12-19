@@ -119,7 +119,7 @@ test("a missed historical check does not replay a complete snapshot or a confirm
 });
 test("Meta D-1 can recover after a terminal result from the previous collector without replaying older days",()=>{
  const first = recoveryScope(target,connection,kst("08:00")).requestKey;
- assert.match(first,/^recovery:m2:/);
+ assert.match(first,/^recovery:m3:/);
  assert.equal(first,recoveryScope(target,connection,kst("13:00")).requestKey);
  assert.match(recoveryScope(target,connection,new Date("2026-12-16T08:00:00+09:00")).requestKey,/^recovery:2026-/);
 });

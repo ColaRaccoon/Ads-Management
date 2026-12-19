@@ -1,4 +1,4 @@
-import { countsDiffer } from "./meta-count-review";
+import { archivedOrphan, countsDiffer } from "./meta-count-review";
 import { metaSpendWithinTolerance, metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -140,6 +140,7 @@ export function selectMetaMcpDay(capture:unknown){
  }
  for(const row of original.levels.ad){
   const parent=setMap.get(row.adset_id),campaign=campaignMap.get(row.campaign_id);
+  if(!parent && archivedOrphan(row) && campaign && campaign.name===row.campaign_name) continue;
   if(!parent)parentFailure("PARENT_ADSET_MISSING","ad",row);
   if(!campaign)parentFailure("PARENT_CAMPAIGN_MISSING","ad",row);
   if(parent.campaign_id!==row.campaign_id)parentFailure("PARENT_CAMPAIGN_ID_MISMATCH","ad",row);
@@ -149,6 +150,7 @@ export function selectMetaMcpDay(capture:unknown){
  let projected:ReturnType<typeof nullBasicParentProjection>;
  try{projected=nullBasicParentProjection(original);}catch(error){if(error instanceof ProviderFailure&&error.safeCode==="RECONCILIATION_FAILED"&&!["ZERO_PROJECTION","BASIC_TOTALS","LINK_TOTALS","PURCHASE_TOTALS"].includes(error.diagnosticCode??""))reject("ZERO_PROJECTION");throw error;}
  const wire=projected?.wire??original,references=new Set(wire.levels.ad.map(r=>r.adset_id as string));
+ for(const row of wire.levels.ad) if(archivedOrphan(row) && !setMap.has(row.adset_id)) references.delete(String(row.adset_id));
  const selected=wire.levels.adset.filter(r=>references.has(r.id as string)),excluded=wire.levels.adset.filter(r=>!references.has(r.id as string));if(selected.length!==references.size)reject("ADSET_MEMBERSHIP");
  for(const row of excluded)assertInactiveUnreferencedAdset(wire,row);
  const selection:MetaMcpSelection={policy:"REFERENCED_ADSETS_FROM_COMPLETE_WIRE",rawCaptureFingerprint:metaMcpFingerprint(original),rawStatus:"COMPLETE_WIRE_UNVERIFIED_IDENTITY",rawIdentityVerified:false,rawAdsetCount:wire.levels.adset.length,selectedAdsetCount:selected.length,excludedAdsetCount:excluded.length,selectedAdsetFingerprint:metaMcpFingerprint([...references].sort()),excludedReason:"CURRENT_METADATA_ONLY_UNREFERENCED",...(projected?{nullBasicParentProjection:projected.projection}:{})};
