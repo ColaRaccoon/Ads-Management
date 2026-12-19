@@ -3,6 +3,7 @@ import { isCafe24FailureDiagnosticCode } from "../daily-sync/cafe24-failure-diag
 
 type Failure = { id: string; diagnostic: string | null; condition: string | null; observed: string | null; limit: string | null };
 export function collectionReason(row: Failure) {
+  if (row.condition === "PARENT_ADSET_MISSING") return "Meta 광고가 참조한 광고세트를 조회 결과에서 찾지 못했습니다.";
   if (row.condition === "HIERARCHY_SPEND_TOTAL" && row.limit === "10.0000" &&
       row.observed && /^\d{1,14}(?:\.\d{1,4})?$/.test(row.observed)) {
     return "Meta 광고비 집계 차이 $" + Number(row.observed).toLocaleString("en-US", {

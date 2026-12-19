@@ -35,6 +35,7 @@ export type PublishSlice = {
   totalAmount?: Prisma.Decimal | null;
 };
 export type PublishUnit = {
+  metaReceipt?: import("./meta-review").MetaReceipt;
   metaSpendReconciliation?: MetaSpendReconciliation;
   metaPurchaseReconciliation?: MetaPurchaseReconciliation;
   runId: string;
@@ -278,7 +279,7 @@ export class SyncFoundationService {
       input.metaSpendReconciliation.day!==input.metricDate.toISOString().slice(0,10)||!isMetaApiPublication(input.slices)||
       input.slices.some(slice=>!slice.totalAmount?.eq(slice.dataKind===SourceDataKind.META_AD?input.metaSpendReconciliation!.adSpendUsd:input.metaSpendReconciliation!.adsetSpendUsd))))syncError("RECONCILIATION_FAILED");
     if(input.metaPurchaseReconciliation&&(!validMetaPurchaseReconciliation(input.metaPurchaseReconciliation)||input.metaPurchaseReconciliation.day!==input.metricDate.toISOString().slice(0,10)||!isMetaApiPublication(input.slices)))syncError("RECONCILIATION_FAILED");
-    const metaWarnings=[...(input.metaSpendReconciliation?[META_SPEND_WARNING]:[]),...(input.metaPurchaseReconciliation?[META_PURCHASE_WARNING]:[])];
+    const metaWarnings=[...(input.metaReceipt?[input.metaReceipt.excluded ? "META_INACTIVE_ORPHANS_ARCHIVED" : "META_COUNT_DIFFERENCE_ARCHIVED"]:[]),...(input.metaSpendReconciliation?[META_SPEND_WARNING]:[]),...(input.metaPurchaseReconciliation?[META_PURCHASE_WARNING]:[])];
     assertEnabled();
     for (const slice of input.slices) {
       assertBoundedRows(slice.dataKind, slice.fetchedCount, slice.pageCount, slice.complete);
@@ -356,13 +357,14 @@ export class SyncFoundationService {
         });
       }
       await tx.syncRun.update({ where: { id: run.id }, data: {
-        rowsFetched: { increment: fetched }, rowsPublished: { increment: published }
+        rowsFetched: { increment: fetched - (provider === SourceProvider.META ? unit.fetchedCount ?? 0 : 0) }, rowsPublished: { increment: published }
       } });
       await writeSecurityAudit(tx, {
         ...auditActor(run), action: "SYNC_UNIT_PUBLISHED", targetType: "RUN_UNIT",
         targetId: `${run.id}:${input.unitKey}`, result: SecurityAuditResult.SUCCESS,
         afterJson: { connectionId: run.connectionId, requestKeyHash: requestKeyHash(run.requestKey),
           dataKinds: input.slices.map((slice) => slice.dataKind), fetched, published,
+          ...(input.metaReceipt?{rawArchive:input.metaReceipt}:{}),
           ...(metaWarnings.length?{warningCodes:metaWarnings}:{}),
           ...(input.metaSpendReconciliation?{metaSpendReconciliation:input.metaSpendReconciliation}:{}),
           ...(input.metaPurchaseReconciliation?{metaPurchaseReconciliation:input.metaPurchaseReconciliation}:{}) }
@@ -510,7 +512,7 @@ export class SyncFoundationService {
   async failUnit(input: {
     runId: string; generation: bigint; unitKey: string; dataKinds: SourceDataKind[];
     metricDate: Date; source: SourceKind; code: string; actionRequired: boolean;
-    metaEvidence?: unknown; metaAttempt?: number;
+    metaReceipt?: import("./meta-review").MetaReceipt; metaEvidence?: unknown; metaAttempt?: number;
     metaRetryDecision?: "RETRY_SCHEDULED" | "ACTION_REQUIRED" | "EXISTING_PROVIDER_RETRY";
     diagnosticCode?: "GOOGLE_AUTH_REFRESH_FAILED" | "GOOGLE_ACCESS_TOKEN_REJECTED" |
       "GOOGLE_ADS_ACCESS_DENIED" | "GOOGLE_CUSTOMER_NOT_FOUND" |
@@ -534,14 +536,15 @@ export class SyncFoundationService {
       assertCompleteKinds(connection.provider, input.dataKinds.map((dataKind) => ({ dataKind, source: input.source })));
       const now = new Date();
       const status = input.actionRequired ? RunUnitStatus.ACTION_REQUIRED : RunUnitStatus.FAILED;
-      const state = input.code === "FIELD_UNSUPPORTED"
+      const receipt = connection.provider === SourceProvider.META ? input.metaReceipt : undefined;
+      const state = receipt ? SourceCoverageState.PARTIAL : input.code === "FIELD_UNSUPPORTED"
         ? SourceCoverageState.UNSUPPORTED : SourceCoverageState.FAILED;
-      const warningCodes = [safeSyncCode(input.code),
+      const warningCodes = [safeSyncCode(input.code), ...(receipt ? ["META_RAW_REVIEW_REQUIRED"] : []),
         ...(input.diagnosticCode ? [input.diagnosticCode] : [])];
       await tx.runUnit.upsert({
         where: { runId_unitKey: { runId: run.id, unitKey: input.unitKey } },
-        create: { runId: run.id, unitKey: input.unitKey, status, attempts: 1, fetchedCount: 0, publishedCount: 0 },
-        update: { status, attempts: { increment: unit.status === RunUnitStatus.RUNNING ? 0 : 1 } }
+        create: { runId: run.id, unitKey: input.unitKey, status, attempts: 1, fetchedCount: receipt?.rows ?? 0, publishedCount: 0 },
+        update: { status, ...(receipt ? {fetchedCount:receipt.rows, checkpointValue:receipt.key} : {}), attempts: { increment: unit.status === RunUnitStatus.RUNNING ? 0 : 1 } }
       });
       for (const dataKind of input.dataKinds) {
         const previous = dataKind === SourceDataKind.CAFE24_ORDER
@@ -569,6 +572,7 @@ export class SyncFoundationService {
         });
       }
       await tx.syncRun.update({ where: { id: run.id }, data: {
+        ...(receipt ? {rowsFetched:{increment:receipt.rows-unit.fetchedCount}} : {}),
         status: input.actionRequired ? SyncRunStatus.ACTION_REQUIRED : SyncRunStatus.RUNNING,
         safeErrorCode: safeSyncCode(input.code), finishedAt: input.actionRequired ? now : null
       } });
@@ -584,6 +588,7 @@ export class SyncFoundationService {
           dataKinds: input.dataKinds, safeErrorCode: safeSyncCode(input.code),
           diagnosticCode: input.diagnosticCode ?? null,
           ...(connection.provider === SourceProvider.META ? {
+            ...(receipt ? {rawArchive:receipt} : {}),
             ...(safeMetaFailureEvidence(input.metaEvidence) ? { metaEvidence: safeMetaFailureEvidence(input.metaEvidence) as unknown as Prisma.InputJsonObject } : {}),
             ...(Number.isInteger(input.metaAttempt) && input.metaAttempt! >= 1 && input.metaAttempt! <= 3 ? { attempt: input.metaAttempt!, maxAttempts: 3 } : {}),
             ...(["RETRY_SCHEDULED","ACTION_REQUIRED","EXISTING_PROVIDER_RETRY"].includes(input.metaRetryDecision ?? "") ? { retryDecision: input.metaRetryDecision! } : {})

@@ -1,3 +1,6 @@
+import { ConfigService } from "@nestjs/config";
+import { configuredFileStorage } from "../storage/configured-file-storage";
+import { archiveMetaDay, MetaReceipt } from "./meta-review";
 import { HttpException, Injectable, Logger } from "@nestjs/common";
 import { getMetaFailureEvidence } from "./meta-failure-evidence";
 import { SourceDataKind, SourceKind, SourceProvider, SyncRunStatus } from "@prisma/client";
@@ -129,6 +132,7 @@ export class MetaSyncRunnerService {
         if (options) await this.foundation.beginScheduledUnit(claim, unit.unitKey);
         if (leaseLost) syncError("LEASE_LOST");
         const metricDate = new Date(`${unit.unitKey}T00:00:00.000Z`);
+        const archive: { receipt?: MetaReceipt } = {};
         let failureStage: MetaFailureStage = "META_BINDING";
         try {
           if (Date.now() >= deadlineAt) syncError("RUN_LIMIT_EXCEEDED");
@@ -153,7 +157,15 @@ export class MetaSyncRunnerService {
               adsetPolicy?.primarySource !== SourceKind.API) syncError("SOURCE_SELECTION_REQUIRED");
           failureStage = "META_FETCH";
           const snapshot = await this.client.fetchDay({ accountId: run.connection.externalAccountId,
-            day: unit.unitKey, deadlineAt, settings, accessToken: credential.token });
+            day: unit.unitKey, deadlineAt, settings, accessToken: credential.token,
+            ...(transport === "MCP" ? {archiveMismatch: async raw => {
+              archive.receipt = await archiveMetaDay(configuredFileStorage(new ConfigService(), "uploads"), raw, {
+                runId, accountId:run.connection.externalAccountId, day:unit.unitKey,
+                currency:run.connection.currencyCode, zone:run.connection.timeZone
+              });
+              this.logger.warn(JSON.stringify({event:"META_RAW_SAVED",runId,day:unit.unitKey,
+                rows:archive.receipt.rows, inactiveOrphans:archive.receipt.excluded, hash:archive.receipt.hash}));
+            }} : {}) });
           failureStage = "META_NORMALIZE";
           assertMetaOperatingGate(transport);
           assertMetaSnapshotTransport(snapshot, transport);
@@ -163,7 +175,7 @@ export class MetaSyncRunnerService {
           failureStage = "META_PUBLISH";
           await this.writer.publishMetaDay({ runId, connectionId: claim.connectionId,
             generation: claim.generation, metricDate, adPolicyVersion: adPolicy.version,
-            adsetPolicyVersion: adsetPolicy.version, ads: snapshot.ads, adsets: snapshot.adsets,...(snapshot.nullBasicParentProjection?{nullBasicParentProjection:snapshot.nullBasicParentProjection}:{}),
+            metaReceipt:archive.receipt, adsetPolicyVersion: adsetPolicy.version, ads: snapshot.ads, adsets: snapshot.adsets,...(snapshot.nullBasicParentProjection?{nullBasicParentProjection:snapshot.nullBasicParentProjection}:{}),
             expectedCredentialRef: credential.credentialRef,
             expectedCredentialExpiresAt: credential.expiresAt,
             expectedMetaTransport: transport,
@@ -189,18 +201,19 @@ export class MetaSyncRunnerService {
           const retryReconciliation = run.trigger === "SCHEDULED" && !!options &&
             transport === "MCP" && code === "RECONCILIATION_FAILED" &&
             retryableMetaReconciliationDiagnostic(diagnosticCode) && unit.attempts < 2;
-          const actionRequired = !retryReconciliation && ["PROVIDER_AUTH_REQUIRED", "FIELD_UNSUPPORTED", "ATTRIBUTION_MISMATCH",
+          const reviewPending = !!archive.receipt && code === "RECONCILIATION_FAILED" && failureStage !== "META_PUBLISH";
+          const actionRequired = !reviewPending && !retryReconciliation && ["PROVIDER_AUTH_REQUIRED", "FIELD_UNSUPPORTED", "ATTRIBUTION_MISMATCH",
             "ACCOUNT_SCOPE_MISMATCH", "CURRENCY_MISMATCH", "TIMEZONE_MISMATCH",
             "SOURCE_SELECTION_REQUIRED", "RECONCILIATION_FAILED", "PROVIDER_VERSION_UNVERIFIED"].includes(code);
           const metaEvidence = getMetaFailureEvidence(error);
-          const retryDecision = retryReconciliation ? "RETRY_SCHEDULED" : actionRequired ? "ACTION_REQUIRED" : "EXISTING_PROVIDER_RETRY";
+          const retryDecision = reviewPending && !retryReconciliation ? "ACTION_REQUIRED" : retryReconciliation ? "RETRY_SCHEDULED" : actionRequired ? "ACTION_REQUIRED" : "EXISTING_PROVIDER_RETRY";
           this.logger.warn(JSON.stringify({event:"META_DAY_FAILED",runId,day:unit.unitKey,
             attempt:unit.attempts+1,maxAttempts:3,code,diagnosticCode,retryDecision,
             ...(metaEvidence?{metaEvidence}:{})}));
           await this.foundation.failUnit({ runId, generation: claim.generation,
             unitKey: unit.unitKey, dataKinds: [SourceDataKind.META_AD, SourceDataKind.META_ADSET],
             metricDate, source: SourceKind.API, code, actionRequired,
-            diagnosticCode, metaEvidence, metaAttempt:unit.attempts+1, metaRetryDecision:retryDecision });
+            diagnosticCode, metaEvidence, metaReceipt: archive.receipt, metaAttempt:unit.attempts+1, metaRetryDecision:retryDecision });
           if (actionRequired || code === "RUN_LIMIT_EXCEEDED" || code === "PROVIDER_RATE_LIMITED") break;
         }
       }

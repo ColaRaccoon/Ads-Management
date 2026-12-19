@@ -60,7 +60,7 @@ export class ScheduledSyncService {
     const options = { maxUnits: 1, deadlineAt: scheduledUnitDeadline(provider, deadlineAt) };
     if (options.deadlineAt <= Date.now()) return;
     if (provider === "META") {
-      const unit = await this.prisma.runUnit.findFirst({ where: { runId, status: { not: "SUCCEEDED" } },
+      const unit = await this.prisma.runUnit.findFirst({ where: { runId, status: { not: "SUCCEEDED" }, attempts: { lt: 3 } },
         orderBy: { unitKey: "asc" }, select: { unitKey: true } });
       if (unit) await this.exchangeRates.ensureUsdKrwRatesForDates([new Date(`${unit.unitKey}T00:00:00.000Z`)]);
       if (options.deadlineAt <= Date.now()) return;

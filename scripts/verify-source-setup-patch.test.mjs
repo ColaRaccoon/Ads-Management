@@ -15,11 +15,11 @@ const existing = ['cafe24-manual-preparation', 'cafe24-oauth.service', 'cafe24-t
   'daily-sync.module', 'scheduled-sync.service', 'scheduled-checkpoint', 'cafe24-sync-runner.service',
   'schedule-definition', 'scheduled-occurrence', 'sync-foundation.service', 'provider-run-scope'].map(n => `daily-sync/${n}.js`)
   .concat(['storefront/storefront-read.service.js', 'exchange-rates/exchange-rate-provider.js', 'auth/machine-sync.guard.js']);
-const reporting = ['daily-sync/provider-credential-store.js', 'daily-sync/provider-oauth.service.js', 'daily-sync/stored-provider-auth.js',
+const reporting = ['daily-sync/meta-connection-verifier.service.js','daily-sync/scheduled-recovery.js','daily-sync/scheduled-recovery.service.js','storefront/collection-failures.js','storefront/storefront-control.service.js','common/source-read-policy.js','common/api-exception.filter.js','common/prisma.service.js','daily-sync/provider-credential-store.js', 'daily-sync/provider-oauth.service.js', 'daily-sync/stored-provider-auth.js',
   'daily-sync/connection-auth.service.js', 'daily-sync/canonical-api-writer.service.js', 'daily-sync/meta-mcp-ads.client.js',
   'daily-sync/cafe24-scheduled-chunk.js', 'daily-sync/meta-day-preload.js',
   'daily-sync/meta-sync-runner.service.js', 'daily-sync/meta-failure-diagnostic.js', 'daily-sync/meta-failure-evidence.js', 'domain/meta-spend-reconciliation.js', 'domain/meta-purchase-reconciliation.js', 'daily-sync/meta-mcp-residual-proof.js',
-  'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',
+  'daily-sync/meta-review.js', 'daily-sync/meta-count-review.js', 'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',
   'domain/meta-current-metadata.js', 'domain/meta-reporting-measurements.js', 'domain/meta-video-metrics.js',
   'metrics/meta-ad-metrics-read.service.js', 'metrics/meta-creative-lifetimes.js'];
 const google = ['daily-sync/google-ads.client.js', 'daily-sync/google-canonical-writer.service.js', 'domain/google-creative-metrics.js', 'app.module.js', 'google/google-access.js', 'google/google-mappings.service.js',

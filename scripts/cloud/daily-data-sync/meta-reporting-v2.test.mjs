@@ -182,3 +182,48 @@ test('creative quartiles weight ad/day reach and exclude undelivered rows, while
   assert.equal(aggregateMetaVideoMetrics([{ ...first, videoPlay25Count: 0 }], 'creative').videoPlay25RatePct, 0);
   assert.equal(aggregateMetaVideoMetrics([idle], 'creative').videoPlay25RatePct, null);
 });
+import { archiveMetaDay, projectInactiveOrphans } from '../../../apps/api/src/daily-sync/meta-review.ts';
+import { createRequire } from 'node:module';
+const { withArchivedCounts } = createRequire(import.meta.url)('../../../apps/api/src/daily-sync/meta-count-review.ts');
+import { gunzipSync } from 'node:zlib';
+
+test('archive includes all raw rows, projected inactive orphan does not alter source or totals', async () => {
+ const input=fixture('REPORTING_V4'), {wire}=input, orphan=structuredClone(wire.levels.ad[0]);
+ Object.assign(orphan,{id:'888',adset_id:'999',adset_name:'ABSENT_ADSET'});
+ for(const f of ['impressions','clicks','reach','frequency','link_click','omni_purchase','offsite_conversion_fb_pixel_purchase',...metaReportingFields(true,'REPORTING_V4').map(k=>META_REPORTING_FIELDS[k])])orphan[f]='0';
+ for(const f of ['amount_spent','omni_purchase_values','offsite_conversion_fb_pixel_purchase_values'])orphan[f].value='0';
+ wire.levels.ad.push(orphan);wire.missingParentIds.adset=['999'];
+ const original=structuredClone(wire);
+ assert.throws(()=>normalize(input));
+ const scope={accountId:wire.accountId,day:wire.day,zone:wire.levels.ad_account[0].timezone_name,currency:'USD',runId:'test'};
+ let writes=0;
+ const store={put:async ({body,expectedHashSha256})=>{
+   writes++;assert.deepEqual(JSON.parse(gunzipSync(body)),original);
+   return {size:body.length,hash:expectedHashSha256};
+ }};
+ const receipt=await archiveMetaDay(store,wire,scope);
+ assert.equal(receipt.excluded,1);assert.equal(receipt.rows,3);
+ for(const bad of [{accountId:'0'},{day:'2026-01-01'},{currency:'KRW'},{zone:'invalid'}])
+   await assert.rejects(archiveMetaDay(store,wire,{...scope,...bad}));
+ await assert.rejects(archiveMetaDay(store,{...wire,paginationComplete:false},scope));
+ assert.equal(writes,1);
+ const result=normalize({...input,wire:projectInactiveOrphans(wire)});
+ assert.equal(result.ads.length,1);assert.equal(result.ads[0].spendUsd,'10.0000');
+ assert.deepEqual(wire,original);
+ for(const f of ['outbound_clicks','clicks','omni_purchase','impressions']) {
+   orphan[f]='1';assert.equal(projectInactiveOrphans(wire),wire);orphan[f]='0';
+ }
+ orphan.amount_spent.value='0.01';assert.equal(projectInactiveOrphans(wire),wire);
+});
+
+test('bounded count review keeps independent source values and never leaks into strict captures',()=>{
+ const input=fixture('REPORTING_V4');
+ input.wire.levels.ad[0].impressions='101';
+ assert.throws(()=>normalize(input));
+ const result=withArchivedCounts(()=>normalize(input));
+ assert.equal(String(result.ads[0].impressions),'101');
+ assert.equal(String(result.adsets[0].impressions),'100');
+ assert.throws(()=>normalize(input));
+ input.wire.levels.ad[0].impressions='102';
+ assert.throws(()=>withArchivedCounts(()=>normalize(input)));
+});
