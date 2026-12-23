@@ -35,7 +35,12 @@ export function unifiedRuntimeDatabaseUrl(env: NodeJS.ProcessEnv = process.env):
       (username(runtime).split(".").length !== 2 || username(legacy).split(".").length !== 2 ||
        username(runtime).split(".")[1] !== username(legacy).split(".")[1]))
     throw new Error("UNIFIED_RUNTIME_TARGET_MISMATCH");
-  return databaseUrlWithConnectionLimit(env.UNIFIED_RUNTIME_DATABASE_URL, env.PRISMA_CONNECTION_LIMIT);
+  // A transaction timeout alone cannot release a connection stuck waiting for
+  // a response from a failed pooler/session. Keep stricter configured bounds.
+  const socketTimeout = Number(runtime.searchParams.get("socket_timeout"));
+  if (!Number.isSafeInteger(socketTimeout) || socketTimeout < 1 || socketTimeout > 25)
+    runtime.searchParams.set("socket_timeout", "25");
+  return databaseUrlWithConnectionLimit(runtime.toString(), env.PRISMA_CONNECTION_LIMIT);
 }
 
 @Injectable()

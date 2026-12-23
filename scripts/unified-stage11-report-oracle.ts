@@ -92,10 +92,16 @@ export class LegacyUnifiedReportRepository {
       const partitions = scopes.map(s => ({ platform: s.platform, scopeKey: s.scopeKey }));
       const dateWhere = { OR: [{ businessDate: { gte: at(lookbackFrom ?? query.from), lte: at(query.to) } }, { businessDate: { gte: at(query.compareFrom), lte: at(query.compareTo) } }] };
       const where: Prisma.UnifiedSourcePublicationWhereInput = { AND: [{ OR: partitions }, dateWhere] };
-      const publications = scopes.length ? bounded(await tx.unifiedSourcePublication.findMany({ where, include: { run: true }, orderBy: [
+      const publications = scopes.length ? bounded(await tx.unifiedSourcePublication.findMany({ where, include: {
+        run: { select: { versions: true, controlTotals: true, publishedAt: true, startedAt: true } }
+      }, orderBy: [
         { platform: "asc" }, { scopeKey: "asc" }, { businessDate: "asc" }, { sourceSystem: "asc" }
       ], take: MAX_RUNS + 1 }), MAX_RUNS) : [];
       const ids = publications.map(p => p.runId);
+      const names = ids.length ? await tx.unifiedDailyFact.findMany({
+        where: { runId: { in: ids }, productName: { not: null } }, select: { productName: true }, distinct: ["productName"]
+      }) : [];
+      const availableProductNames = names.map(row => row.productName!).sort();
       const facts = ids.length ? bounded(await tx.unifiedDailyFact.findMany({ where: { runId: { in: ids }, ...(query.productName ? { OR: [{ productName: query.productName }, { productName: null }] } : {}) }, take: MAX_FACTS + 1 }), MAX_FACTS) : [];
       const coverageRows = ids.length ? bounded(await tx.unifiedSourceCoverage.findMany({ where: { runId: { in: ids } }, take: MAX_RUNS * 4 + 1 }), MAX_RUNS * 4) : [];
       const failures = scopes.length ? bounded(await tx.unifiedAggregationRun.findMany({ where: { AND: [{ OR: partitions }, dateWhere,
@@ -140,7 +146,7 @@ export class LegacyUnifiedReportRepository {
       const hashSnapshot = (base: boolean) => reportHash([
         publications.filter(p => !base || inBase(p.businessDate)).map(p => [p.runId, p.revision]),
         failures.filter(f => !base || inBase(f.businessDate)).map(f => [f.id, f.completedAt, f.leaseExpiresAt]), catalog.versions, scopes]);
-      return { ...catalog, scopes, facts: reportFacts, coverage, publications, availableDateRanges: availableDateRanges.map(row => ({
+      return { ...catalog, scopes, facts: reportFacts, coverage, publications, availableProductNames, availableDateRanges: availableDateRanges.map(row => ({
         platform: row.platform, scopeKey: row.scopeKey, from: row._min.businessDate ? day(row._min.businessDate) : null, to: row._max.businessDate ? day(row._max.businessDate) : null })),
         snapshotHash: hashSnapshot(false), baseSnapshotHash: hashSnapshot(true) };
     });

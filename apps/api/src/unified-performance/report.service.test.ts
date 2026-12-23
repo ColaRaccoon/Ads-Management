@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import { REQUIRED_PERMISSIONS } from "../auth/route-decorators";
 import { UnifiedReportController } from "./report.controller";
 import { ReportQueryDto, RebuildInputDto } from "./report.dto";
@@ -159,7 +160,7 @@ test("request participation reuse preserves date policy bounds and refreshes aft
   assert.equal(refreshed.items[0].knownTotals.revenue, "100.000000");
 }));
 
-function inFlightFixture(checkClosed = false, textFrame = false) {
+function inFlightFixture(checkClosed = false, headerLast = false) {
   let reads = 0, gate = Promise.resolve(), release: (() => void) | undefined, fail = false;
   let inRead = false;
   const scopeKey = "LEGACY_COUPANG_SINGLE_UPLOAD";
@@ -170,16 +171,24 @@ function inFlightFixture(checkClosed = false, textFrame = false) {
       const fixed = scopeIndex >= 0 ? JSON.parse(statement.values[scopeIndex]) : [];
       const requested = typeof statement.values[scopeIndex+1] === "string" && statement.values[scopeIndex+1].startsWith("[") ? JSON.parse(statement.values[scopeIndex+1]) : undefined;
       const included = fixed.some((scope: any) => scope.platform === "COUPANG") && (requested === undefined || requested.includes(scopeKey));
-      if(textFrame) assert.match(statement.sql,/\)\:\:text AS frame$/);
+      assert.match(statement.sql, /UNION ALL\s+SELECT f.run_id,f.payload/);
+      assert.doesNotMatch(statement.sql, /jsonb_agg\(to_jsonb\(f\)\)/);
       const frame = {
-        get products() { if(checkClosed) assert.equal(inRead,false,"frame hydration must follow transaction release"); return [{id:"A",canonical_name:"A",normalized_name:"a",active:true,version:Number(state.configurationVersion.split("-")[1]),created_at:"2026-10-01T00:00:00Z",updated_at:"2026-10-01T00:00:00Z"}]; },
+        products: [{id:"A",canonical_name:"A",normalized_name:"a",active:true,version:Number(state.configurationVersion.split("-")[1]),created_at:"2026-10-01T00:00:00Z",updated_at:"2026-10-01T00:00:00Z"}],
         rules: [], connections: [], productNames:included?["A","과거 다른 제품"]:[], publications: included ? [{
           publication:{source_system:"COUPANG",platform:"COUPANG",scope_key:scopeKey,business_date:"2026-10-26",run_id:`run-${state.revision}`,revision:state.revision,updated_at:"2026-10-27T00:00:00Z"},
           run:{versions:{},control_totals:[],published_at:"2026-10-27T00:00:00Z",started_at:"2026-10-27T00:00:00Z"}
         }] : [],
         facts: included ? [{run_id:`run-${state.revision}`,payload:{...fixture().snapshot.facts[0],marketplace:"COUPANG",amountKrw:state.amount,completeAmountKrw:state.amount}}] : [],
         coverage: [], failures: [], ranges: []
-      };return [{frame:textFrame?JSON.stringify(frame):frame}];
+      };
+      const { facts, ...metadata } = frame;
+      const rows = facts.map(f => ({ run_id: f.run_id, frame: JSON.stringify(f.payload) }));
+      const header = { run_id: null, get frame() {
+        if (checkClosed) assert.equal(inRead, false, "frame hydration must follow transaction release");
+        return JSON.stringify({ ...metadata, factCount: rows.length, factBytes: 1000 });
+      }};
+      return headerLast ? [...rows, header] : [header, ...rows];
     }
   };
   const management = {
@@ -199,11 +208,37 @@ function inFlightFixture(checkClosed = false, textFrame = false) {
     resume: () => { release?.(); gate = Promise.resolve(); }, failNext: () => { fail = true; } };
 }
 
-test("text transport decodes to the same immutable frame without rounding exact decimal strings", async()=>{
+test("fact rows can precede the header without rounding exact decimal strings", async()=>{
   const a=inFlightFixture(),b=inFlightFixture(false,true);
   a.state.amount=b.state.amount="9007199254740993.123456";
-  const [objectFrame,textFrame]=await Promise.all([a.repository.snapshot(a.query),b.repository.snapshot(b.query)]);
-  assert.deepEqual(textFrame,objectFrame);assert.equal(textFrame.facts[0].amountKrw,"9007199254740993.123456");
+  const [first,last]=await Promise.all([a.repository.snapshot(a.query),b.repository.snapshot(b.query)]);
+  assert.deepEqual(first,last);assert.equal(last.facts[0].amountKrw,"9007199254740993.123456");
+});
+
+test("incomplete and oversized frames never become empty reports", async () => {
+  for (const [factCount, factBytes, code] of [[1, 1, "UNIFIED_REPORT_UNAVAILABLE"],
+    [100001, 1, "UNIFIED_REPORT_TOO_LARGE"], [1, 67108865, "UNIFIED_REPORT_TOO_LARGE"]]) {
+    const { management, repository, query } = inFlightFixture();
+    management.read = async work => work({ $queryRaw: async () =>
+      [{ run_id: null, frame: JSON.stringify({ factCount, factBytes }) }] } as any);
+    await assert.rejects(repository.snapshot(query), (e: any) => e.response?.code === code);
+  }
+});
+
+test("metadata and report reads recover once from pool exhaustion and fail closed on repeated outages", async () => {
+  const { management, repository, query } = inFlightFixture();
+  let attempts = 0;
+  const failure = new Prisma.PrismaClientKnownRequestError("pool", { code: "P2024", clientVersion: "test" });
+  const original = management.read.bind(management);
+  management.read = async (work, options) => {
+    if (++attempts === 1) throw failure;
+    return original(work, options);
+  };
+  assert.equal((await repository.snapshot(query)).facts.length, 1);
+  assert.equal(attempts, 2);
+  management.read = async () => { attempts++; throw failure; };
+  await assert.rejects(repository.selectionOptions(query), (e: any) => e.response?.code === "UNIFIED_REPORT_UNAVAILABLE");
+  assert.equal(attempts, 4);
 });
 
 test("filtered options retain alternative historical names without loading their financial facts",async()=>enabled(async()=>{

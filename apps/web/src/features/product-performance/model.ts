@@ -200,6 +200,7 @@ export function dashboardError(error: unknown) {
   if (error instanceof ApiError) {
     if (error.status === 403) return "이 조회의 권한 또는 허용된 계정·스토어 범위를 확인해 주세요.";
     if (error.code === "UNIFIED_PERFORMANCE_DISABLED") return "제품 통합 성과 기능이 아직 활성화되지 않았습니다.";
+    if (error.code === "UNIFIED_REPORT_UNAVAILABLE") return "발행된 보고서를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요.";
     if (error.code === "UNIFIED_PRODUCT_NOT_FOUND") return "등록된 고정 제품명을 선택해 주세요.";
     if (error.status === 409) return "발행 버전 또는 조회 조건이 바뀌었습니다. 다시 조회해 주세요.";
     if (["UNIFIED_REPORT_TOO_LARGE", "UNIFIED_SCOPE_LIMIT"].includes(error.code ?? "")) return "조회할 자료가 많습니다. 기간 또는 계정·스토어 범위를 줄여 주세요.";

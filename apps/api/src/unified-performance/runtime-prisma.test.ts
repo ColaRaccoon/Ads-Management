@@ -35,6 +35,13 @@ test("enabled unified runtime requires a distinct restricted login on the explic
   assert.equal(result.username, "report"); assert.equal(result.searchParams.get("connection_limit"), "2");
 });
 
+test("report sockets cannot wait indefinitely after DB interruption", () => {
+  for (const [suffix, expected] of [["", "25"], ["&socket_timeout=0", "25"], ["&socket_timeout=120", "25"], ["&socket_timeout=8", "8"]]) {
+    const url = new URL(unifiedRuntimeDatabaseUrl({ ...on, UNIFIED_RUNTIME_DATABASE_URL: restricted + suffix })!);
+    assert.equal(url.searchParams.get("socket_timeout"), expected);
+  }
+});
+
 test("shared Supabase pooler host cannot switch project through username suffix", () => {
   const pooled = (role: string, project = "projectA") => `postgresql://${role}.${project}:secret@aws-0-region.pooler.supabase.com:5432/postgres?schema=meta_ads`;
   assert(unifiedRuntimeDatabaseUrl({ ...on, DATABASE_URL: pooled("legacy"), UNIFIED_RUNTIME_DATABASE_URL: pooled("report") }));

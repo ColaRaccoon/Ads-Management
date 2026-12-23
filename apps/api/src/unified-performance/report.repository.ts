@@ -15,13 +15,16 @@ const reportScopePolicy = (): ReportScopePolicy => ({
   naverStoreIds: process.env.UNIFIED_NAVER_ALLOWED_STORE_IDS ?? ""
 });
 const MAX_RUNS = 20000, MAX_FACTS = 100000;
+// Bound the transport before Prisma buffers the result, including unusually wide facts.
+const MAX_FACT_BYTES = 64 * 1024 * 1024;
+type FrameRow = { run_id: string | null; frame: string };
 const day = (date: Date) => date.toISOString().slice(0, 10);
 type ConnectionMetadata = { id: string; provider: string; displayName: string };
 type RawRow = Record<string, unknown>;
 type RawFrame = { products: RawRow[]; rules: RawRow[]; connections: ConnectionMetadata[];
   productNames?: string[];
   publications: Array<{ publication: RawRow; run: RawRow | null }>;
-  facts: Array<{ run_id: string; payload: Prisma.JsonValue }>; coverage: Array<{ run_id: string; details: Prisma.JsonValue }>;
+  factCount: number; factBytes: number; coverage: Array<{ run_id: string; details: Prisma.JsonValue }>;
   failures: RawRow[]; ranges: Array<{ platform: string; scope_key: string; first_date: string | null; last_date: string | null }> };
 const dateFields = new Set(["createdAt", "updatedAt", "validFrom", "validTo", "businessDate", "leaseExpiresAt", "startedAt", "completedAt", "publishedAt"]);
 function hydrate<T>(row: RawRow): T {
@@ -94,8 +97,9 @@ export function snapshotStatement(query: ReportQuery, lookbackFrom: string | und
       ORDER BY p.platform,p.scope_key,p.business_date,p.source_system LIMIT 20001),
     product_names AS MATERIALIZED (SELECT DISTINCT f.product_name AS name FROM meta_ads.unified_daily_facts f
       WHERE f.run_id IN (SELECT run_id FROM publications) AND f.product_name IS NOT NULL ORDER BY f.product_name LIMIT 10001),
-    facts AS MATERIALIZED (SELECT f.run_id,f.payload FROM meta_ads.unified_daily_facts f
-      WHERE f.run_id IN (SELECT run_id FROM publications) AND ${product} LIMIT 100001),
+    facts AS MATERIALIZED (SELECT f.run_id,f.payload::text AS payload FROM meta_ads.unified_daily_facts f
+      WHERE f.run_id IN (SELECT run_id FROM publications) AND ${product} LIMIT ${MAX_FACTS + 1}),
+    fact_size AS MATERIALIZED (SELECT count(*) AS rows,coalesce(sum(octet_length(payload)),0) AS bytes FROM facts),
     coverage AS MATERIALIZED (SELECT c.run_id,c.details FROM meta_ads.unified_source_coverage c
       WHERE c.run_id IN (SELECT run_id FROM publications) LIMIT 80001),
     failures AS MATERIALIZED (SELECT r.id,r.platform,r.scope_key,r.business_date,r.started_at,r.completed_at,r.lease_expires_at
@@ -107,16 +111,20 @@ export function snapshotStatement(query: ReportQuery, lookbackFrom: string | und
       FROM meta_ads.unified_source_publications p
       WHERE EXISTS (SELECT 1 FROM selected_scopes s WHERE s.platform=p.platform AND s.scope_key=p.scope_key)
       GROUP BY p.platform,p.scope_key)
-    SELECT jsonb_build_object(
+    SELECT NULL::uuid AS run_id,json_build_object(
       'products',COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM products p),'[]'::jsonb),
       'rules',COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM rules r),'[]'::jsonb),
       'connections',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'provider',c.provider,'displayName',c.display_name) ORDER BY c.id) FROM connections c),'[]'::jsonb),
       'productNames',COALESCE((SELECT jsonb_agg(n.name ORDER BY n.name) FROM product_names n),'[]'::jsonb),
       'publications',COALESCE((SELECT jsonb_agg(jsonb_build_object('publication',to_jsonb(p)-'run','run',p.run) ORDER BY p.platform,p.scope_key,p.business_date,p.source_system) FROM publications p),'[]'::jsonb),
-      'facts',COALESCE((SELECT jsonb_agg(to_jsonb(f)) FROM facts f),'[]'::jsonb),
-      'coverage',COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM coverage c),'[]'::jsonb),
+      'factCount',s.rows,'factBytes',s.bytes,
+      'coverage',COALESCE((SELECT json_agg(c) FROM coverage c),'[]'::json),
       'failures',COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.started_at DESC) FROM failures r),'[]'::jsonb),
-      'ranges',COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.platform,r.scope_key) FROM ranges r),'[]'::jsonb))::text AS frame`;
+      'ranges',COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.platform,r.scope_key) FROM ranges r),'[]'::jsonb))::text AS frame
+    FROM fact_size s
+    UNION ALL
+    SELECT f.run_id,f.payload FROM facts f CROSS JOIN fact_size s
+    WHERE s.rows <= ${MAX_FACTS} AND s.bytes <= ${MAX_FACT_BYTES}`;
 }
 /** Metadata projection: never materialize a run, money payload, coverage or rule. */
 export function selectionOptionsStatement(query: ReportQuery, policy: ReportScopePolicy) {
@@ -169,6 +177,22 @@ export class UnifiedReportRepository {
   // Instance-local to this fixed runtime DB role. Retain only unsettled reads, never report results.
   private readonly inFlight = new Map<string, ReturnType<UnifiedReportRepository["loadSnapshot"]>>();
   constructor(private readonly management: UnifiedManagementRepository) {}
+  // Retry only connection failures on these side-effect-free reads. Each attempt
+  // starts a fresh read-only snapshot, never reusing a failed transaction.
+  private async readReport<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.management.read(work, { timeoutMs: 20000 });
+      } catch (error) {
+        const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code :
+          error instanceof Prisma.PrismaClientInitializationError ? error.errorCode : undefined;
+        if (!code || !["P1001", "P1002", "P1017", "P2024"].includes(code)) throw error;
+        this.logger.warn(JSON.stringify({ event: "UNIFIED_REPORT_CONNECTION_FAILED", code, attempt }));
+        if (attempt >= 2) throw new ServiceUnavailableException({ code: "UNIFIED_REPORT_UNAVAILABLE",
+          message: "보고서 조회 연결이 지연되고 있습니다. 잠시 후 다시 조회해 주세요." });
+      }
+    }
+  }
   access(platforms: Platform[], scopeKeys?: string[], productNames: string[] = []) {
     return this.management.read(async tx => {
       if (productNames.length) {
@@ -182,10 +206,10 @@ export class UnifiedReportRepository {
     const policy = reportScopePolicy();
     type MetadataFrame = { products: { canonical_name: string; active: boolean }[]; connections: ConnectionMetadata[];
       productNames: string[]; ranges: RawFrame["ranges"] };
-    const encoded = await this.management.read(async tx => {
+    const encoded = await this.readReport(async tx => {
       const [result] = await tx.$queryRaw<Array<{ frame: MetadataFrame | string }>>(selectionOptionsStatement(query, policy));
       return result.frame;
-    }, { timeoutMs: 20000 });
+    });
     const frame: MetadataFrame = typeof encoded === "string" ? JSON.parse(encoded) : encoded;
     const products = bounded(frame.products, 10000), names = bounded(frame.productNames, 10000);
     const scopes = selectReportScopes(scopesFromConnections(bounded(frame.connections, 100), query.platforms, policy), query.scopeKeys);
@@ -214,17 +238,21 @@ export class UnifiedReportRepository {
     return pending;
   }
   private loadSnapshot(query: ReportQuery, lookbackFrom: string | undefined, policy: ReportScopePolicy) {
-    return this.management.read(async tx => {
-      const [result] = await tx.$queryRaw<Array<{ frame: RawFrame | string }>>(snapshotStatement(query,lookbackFrom,policy));
-      return result.frame;
-    }, {timeoutMs:20000}).catch(error=>{
+    return this.readReport(tx => tx.$queryRaw<FrameRow[]>(snapshotStatement(query,lookbackFrom,policy))).catch(error=>{
       const code=typeof error?.code==='string'&&/^P\d{4}$/.test(error.code)?error.code:'UNKNOWN';
       this.logger.warn(JSON.stringify({event:'UNIFIED_FRAME_READ_FAILED',code}));throw error;
-    }).then(encoded => {
-      // The single statement already captured the complete MVCC frame. Pure
-      // JSON decoding, hydration and missing-day expansion follow DB release.
-      // Text avoids Prisma's nested JSON materialization while the lease is live.
-      const frame: RawFrame = typeof encoded === 'string' ? JSON.parse(encoded) : encoded;
+    }).then(rows => {
+      // One statement pins the metadata and every fact. Keep the large payloads
+      // out of PostgreSQL's jsonb_agg state and decode only after DB release.
+      // UNION ALL makes no ordering guarantee. Only the header has a null run ID.
+      const headers = rows.filter(row => row.run_id === null);
+      const invalidFrame = () => new ServiceUnavailableException({ code: "UNIFIED_REPORT_UNAVAILABLE",
+        message: "보고서 조회 결과가 불완전합니다. 다시 조회해 주세요." });
+      if (headers.length !== 1) throw invalidFrame();
+      const frame: RawFrame = JSON.parse(headers[0].frame);
+      if (frame.factCount > MAX_FACTS || frame.factBytes > MAX_FACT_BYTES)
+        throw new ServiceUnavailableException({ code: "UNIFIED_REPORT_TOO_LARGE", message: "조회 범위를 줄여 주세요." });
+      if (frame.factCount !== rows.length - 1) throw invalidFrame();
       const products = frame.products.map(row => hydrate<UnifiedProduct>(row)), rules = frame.rules.map(row => hydrate<UnifiedRule>(row));
       if (products.length > 10000 || rules.length > 10000) throw new BadRequestException({ code: "UNIFIED_CONFIGURATION_TOO_LARGE", message: "설정 범위를 나누어 주세요." });
       const catalog = { products, rules, versions: managementVersions(products,rules) };
@@ -234,7 +262,6 @@ export class UnifiedReportRepository {
         if (!row.run) throw new ServiceUnavailableException({ code:"UNIFIED_REPORT_REBUILD_REQUIRED",message:"발행 집계의 읽기 권한과 버전을 확인해 주세요." });
         return { ...hydrate<Omit<Publication,"run">>(row.publication),run:hydrate<UnifiedAggregationRun>(row.run) };
       });
-      const facts = bounded(frame.facts,MAX_FACTS).map(row => ({runId:row.run_id,payload:row.payload}));
       const coverageRows = bounded(frame.coverage,MAX_RUNS*4).map(row => ({runId:row.run_id,details:row.details}));
       const failures = bounded(frame.failures,MAX_RUNS).map(row => hydrate<Pick<UnifiedAggregationRun,
         "id"|"platform"|"scopeKey"|"businessDate"|"startedAt"|"completedAt"|"leaseExpiresAt">>(row));
@@ -245,14 +272,17 @@ export class UnifiedReportRepository {
         const key = partitionKey(failure.platform, failure.scopeKey, day(failure.businessDate)), time = (failure.completedAt ?? failure.leaseExpiresAt ?? failure.startedAt).getTime();
         latestFailure.set(key, Math.max(time, latestFailure.get(key) ?? 0));
       }
-      const reportFacts: PublishedReportFact[] = facts.map(fact => {
-        const publication = publicationById.get(fact.runId)!;
+      const reportFacts: PublishedReportFact[] = [];
+      for (const fact of rows) {
+        if (fact.run_id === null) continue;
+        const publication = publicationById.get(fact.run_id);
+        if (!publication) throw invalidFrame();
         // Older/raw payload formats must never leak or masquerade as a ready report.
-        const payload = fact.payload as unknown as ReportFact;
+        const payload: ReportFact = JSON.parse(fact.frame);
         if (typeof payload.rowsCount !== "number" || !payload.quality || !("completeAmountKrw" in payload))
           throw new ServiceUnavailableException({ code: "UNIFIED_REPORT_REBUILD_REQUIRED", message: "저장 집계 버전의 재집계가 필요합니다." });
-        return { ...payload, platform: publication.platform as Platform, scopeKey: publication.scopeKey, date: day(publication.businessDate) };
-      });
+        reportFacts.push({ ...payload, platform: publication.platform as Platform, scopeKey: publication.scopeKey, date: day(publication.businessDate) });
+      }
       if (query.productName && !catalog.products.some(p => p.canonicalName === query.productName) && !reportFacts.some(f => f.productName === query.productName))
         throw new NotFoundException({ code: "UNIFIED_PRODUCT_NOT_FOUND", message: "기준 제품명을 찾을 수 없습니다." });
       const coverage: SourceCoverage[] = coverageRows.map(c => {
