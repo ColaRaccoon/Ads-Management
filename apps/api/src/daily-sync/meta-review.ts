@@ -1,3 +1,4 @@
+import { stableMetadataJson } from "../domain/meta-current-metadata";
 import { missingLinkDigest } from "./meta-count-review";
 import { createHash } from "node:crypto";
 import { metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
@@ -9,7 +10,7 @@ import { validateMetaMcpCapture } from "./meta-mcp-capture";
 import type { MetaMcpWireSnapshot } from "./meta-mcp-wire-reader";
 import { metaReconciliationFailure } from "./meta-failure-diagnostic";
 
-export type MetaReceipt = { key: string; hash: string; rows: number; excluded: number; orphan?: NonNullable<ReturnType<typeof exactSpendOrphans>>["evidence"] };
+export type MetaReceipt = { metricDigest?:string; differences?:string[]; warnings?:string[]; key: string; hash: string; rows: number; excluded: number; orphan?: NonNullable<ReturnType<typeof exactSpendOrphans>>["evidence"] };
 type Row = Record<string, unknown>;
 
 function inactive(row: Row) {
@@ -78,7 +79,7 @@ export async function archiveMetaDay(storage: FileStorage, raw: MetaMcpWireSnaps
   const stored = await storage.put({key,body,expectedHashSha256:hash});
   if (stored.hash !== hash || stored.size !== body.length) throw new Error("META_ARCHIVE_INTEGRITY");
   const projected = projectInactiveOrphans(wire);
-  return {key,hash,rows:wire.levels.ad.length + wire.levels.adset.length,
+  return {key,hash,metricDigest:wireMetricDigest(wire),differences:metricDifferences(wire),rows:wire.levels.ad.length + wire.levels.adset.length,
     excluded:wire.levels.ad.length - projected.levels.ad.length,
     orphan: exactSpendOrphans(projected)?.evidence};
 }
@@ -137,4 +138,51 @@ export function projectUndeliveredAds(wire: MetaMcpWireSnapshot) {
   const ad = wire.levels.ad.map(row => eligible.has(row.id) ?
     {...row,impressions:"0",clicks:"0",reach:"0",frequency:"0"} : row);
   return {...wire,levels:{...wire.levels,ad}};
+}
+
+// Bind the warning-only publication to the exact archived rows, independently
+// of how much the four provider reports disagree with each other.
+export function metricDigest(rows: unknown[][]) {
+  return createHash("sha256").update(JSON.stringify(rows.map(row=>JSON.stringify(row)).sort())).digest("hex");
+}
+function wireMetricDigest(wire: MetaMcpWireSnapshot) {
+  return metricDigest((["ad","adset"] as const).flatMap(level=>wire.levels[level].map(row=>[
+    level, row.id, level==="ad"?row.adset_id:row.id, row.campaign_id,
+    new Prisma.Decimal((row.amount_spent as Row).value as string).toFixed(4),
+    row.impressions??"0", Number(row.clicks), Number(row.link_click), Number(row.reach),
+    row.frequency===null?null:new Prisma.Decimal(row.frequency as string).toFixed(6),
+    Number(row.omni_purchase), new Prisma.Decimal((row.omni_purchase_values as Row|null)?.value as string??"0").toFixed(4),
+    createHash("sha256").update(stableMetadataJson(row)).digest("hex")
+  ])));
+}
+
+function metricDifferences(wire:MetaMcpWireSnapshot) {
+  const warnings=new Set<string>();
+  const metrics:Record<string,string>={
+    amount_spent:"META_SPEND_MISMATCH",omni_purchase_values:"META_PURCHASE_VALUE_MISMATCH",
+    omni_purchase:"META_PURCHASE_MISMATCH",impressions:"META_DELIVERY_MISMATCH",
+    clicks:"META_DELIVERY_MISMATCH",link_click:"META_DELIVERY_MISMATCH"
+  };
+  for(const [children,parents,key] of [
+    [wire.levels.ad,wire.levels.adset,"adset_id"],
+    [wire.levels.adset,wire.levels.campaign,"campaign_id"],
+    [wire.levels.campaign,wire.levels.ad_account,""]
+  ] as const) {
+    const groups=new Map<unknown,Row[]>();
+    for(const child of children){
+      const id=key?child[key]:parents[0].id;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id)!.push(child);
+    }
+    for(const parent of parents){
+      const group=groups.get(parent.id)??[];
+      groups.delete(parent.id);
+      for(const [field,code] of Object.entries(metrics)){
+        const value=(row:Row)=>new Prisma.Decimal(((row[field] as Row|null)?.value??row[field]??"0") as string);
+        if(!group.reduce((sum,row)=>sum.plus(value(row)),new Prisma.Decimal(0)).eq(value(parent)))warnings.add(code);
+      }
+    }
+    if(groups.size)warnings.add("META_PARENT_MISMATCH");
+  }
+  return [...warnings];
 }

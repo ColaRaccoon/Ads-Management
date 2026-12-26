@@ -2,7 +2,7 @@ import {Prisma} from "@prisma/client";
 import {validCurrentMetadata} from "../domain/meta-current-metadata";
 type Row={source?:string;actionReportTime?:string|null;purchaseCount?:number|null;purchaseValueUsd?:Prisma.Decimal|null;spendUsd:Prisma.Decimal;currentMetadata?:unknown};
 export function hasMetaProviderPurchases(row:Row):boolean{
- return row.source==="API"&&row.actionReportTime==="MCP_PROVIDER_DEFAULT_UNVERIFIED"&&validCurrentMetadata(row.currentMetadata)&&!!row.currentMetadata.sourceContext?.purchaseMeasurement&&Number.isSafeInteger(row.purchaseCount)&&(row.purchaseCount as number)>=0&&row.purchaseValueUsd!=null&&row.purchaseValueUsd.isFinite()&&!row.purchaseValueUsd.isNegative();
+ return row.source==="API"&&row.actionReportTime==="MCP_PROVIDER_DEFAULT_UNVERIFIED"&&validCurrentMetadata(row.currentMetadata)&&!!(row.currentMetadata.sourceContext?.purchaseMeasurement||row.currentMetadata.sourceContext?.archivedMetrics)&&Number.isSafeInteger(row.purchaseCount)&&(row.purchaseCount as number)>=0&&row.purchaseValueUsd!=null&&row.purchaseValueUsd.isFinite()&&!row.purchaseValueUsd.isNegative();
 }
 /** Provider values are separate from legacy product-price revenue, ROAS and margin. */
 export function aggregateMetaProviderPurchases(rows:readonly Row[]){

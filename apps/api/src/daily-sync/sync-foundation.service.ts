@@ -36,6 +36,7 @@ export type PublishSlice = {
 };
 export type PublishUnit = {
   metaReceipt?: import("./meta-review").MetaReceipt;
+  metaValueDifference?:boolean;
   metaSpendReconciliation?: MetaSpendReconciliation;
   metaPurchaseReconciliation?: MetaPurchaseReconciliation;
   runId: string;
@@ -279,7 +280,14 @@ export class SyncFoundationService {
       input.metaSpendReconciliation.day!==input.metricDate.toISOString().slice(0,10)||!isMetaApiPublication(input.slices)||
       input.slices.some(slice=>!slice.totalAmount?.eq(slice.dataKind===SourceDataKind.META_AD?input.metaSpendReconciliation!.adSpendUsd:input.metaSpendReconciliation!.adsetSpendUsd))))syncError("RECONCILIATION_FAILED");
     if(input.metaPurchaseReconciliation&&(!validMetaPurchaseReconciliation(input.metaPurchaseReconciliation)||input.metaPurchaseReconciliation.day!==input.metricDate.toISOString().slice(0,10)||!isMetaApiPublication(input.slices)))syncError("RECONCILIATION_FAILED");
-    const metaWarnings=[...(input.metaReceipt?[input.metaReceipt.orphan ? "META_MISSING_ADSET_EXACT_SPEND" : input.metaReceipt.excluded ? "META_INACTIVE_ORPHANS_ARCHIVED" : "META_COUNT_DIFFERENCE_ARCHIVED"]:[]),...(input.metaSpendReconciliation?[META_SPEND_WARNING]:[]),...(input.metaPurchaseReconciliation?[META_PURCHASE_WARNING]:[])];
+    const receipt=input.metaReceipt;
+    const metaWarnings=[...new Set([
+      ...(receipt?.warnings??(receipt?[receipt.orphan ? "META_MISSING_ADSET_EXACT_SPEND" :
+        receipt.excluded ? "META_INACTIVE_ORPHANS_ARCHIVED" : "META_COUNT_DIFFERENCE_ARCHIVED"]:[])),
+      ...(input.metaSpendReconciliation?[META_SPEND_WARNING]:[]),
+      ...(input.metaPurchaseReconciliation?[META_PURCHASE_WARNING]:[]),
+      ...(input.metaValueDifference?["META_PURCHASE_VALUE_MISMATCH"]:[])
+    ])];
     assertEnabled();
     for (const slice of input.slices) {
       assertBoundedRows(slice.dataKind, slice.fetchedCount, slice.pageCount, slice.complete);

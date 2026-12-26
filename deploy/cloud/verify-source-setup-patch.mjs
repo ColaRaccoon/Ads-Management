@@ -80,7 +80,7 @@ if (profile === 'reporting') {
   // Influencer writes, saved projections, and the shared creative financial inputs.
   expected.add('products/products.service.js');
   for (const name of ['auth/role-permissions.js', 'domain/meta-conditional-metrics.js',
-    'metrics/meta-ad-metric-aggregates.js', 'influencers/influencer-matching.js',
+    'metrics/meta-provider-purchases.js', 'metrics/meta-ad-metric-aggregates.js', 'influencers/influencer-matching.js',
     'influencers/influencer-projector.js', 'influencers/influencer-worker.service.js',
     'influencers/influencer-records.service.js', 'influencers/influencer.controller.js',
     'influencers/influencer.dto.js', 'influencers/influencer.module.js']) expected.add(name);

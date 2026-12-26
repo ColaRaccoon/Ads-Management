@@ -17,7 +17,7 @@ import { META_MCP_DAY_FIELDS, MetaMcpLevel, MetaMcpMoney, MetaMcpWireReader, Met
 import { ProviderFailure } from "./bounded-request";
 import { parseIsoDate } from "./sync-contract";
 import { assertMetaOperatingGate } from "./meta-operating-gate";
-import { selectMetaMcpDay, metaMcpFingerprint } from "./meta-mcp-capture";
+import { validateMetaMcpCapture, selectMetaMcpDay, metaMcpFingerprint } from "./meta-mcp-capture";
 import { attachMetaCapture, metaCaptureSummary } from "./meta-failure-evidence";
 import { validateMetaMcpZeroProof } from "./meta-mcp-zero-proof";
 import { createMetaMcpResidualProof, validateMetaMcpResidualProof, metaMcpResidualLinkView, metaMcpNeedsLinkProof } from "./meta-mcp-residual-proof";
@@ -126,14 +126,19 @@ export function normalizeMetaMcpSnapshot(input: unknown, proofInput?:unknown,cat
     const selectedIds=new Set(selected.selectedAdsets.map(row=>row.id));
     wire={...effective,levels:{...effective.levels,adset:effective.levels.adset.filter(row=>selectedIds.has(row.id))}};
   }else{if(proofInput!==undefined)fail("RECONCILIATION_FAILED");wire=validateMetaMcpSnapshot(input);}
+  return mapMetaRows(wire,evidence,derivedIds,derivedParentAdsets,false);
+}
+
+function mapMetaRows(wire:MetaMcpWireSnapshot,evidence:MetaMcpMeasurementEvidence|undefined,
+  derivedIds:Set<string>,derivedParentAdsets:Set<string>,archived:boolean):MetaDaySnapshot {
   const spendReconciliation=metaSpendHierarchyEvidence(wire.levels,wire.day);
   if((!wire.levels.ad.length||!wire.levels.adset.length)&&[spendReconciliation.adSpendUsd,spendReconciliation.adsetSpendUsd,spendReconciliation.campaignSpendUsd,spendReconciliation.accountSpendUsd].some(n=>!new Prisma.Decimal(n).isZero()))fail("RECONCILIATION_FAILED","BASIC_TOTALS");
-  if(new Prisma.Decimal(spendReconciliation.maxAbsoluteDifferenceUsd).gt(10))fail("RECONCILIATION_FAILED","BASIC_TOTALS");
-  const spendWarning=new Prisma.Decimal(spendReconciliation.maxAbsoluteDifferenceUsd).gt(0);
+  if(!archived&&new Prisma.Decimal(spendReconciliation.maxAbsoluteDifferenceUsd).gt(10))fail("RECONCILIATION_FAILED","BASIC_TOTALS");
+  const spendWarning=!archived&&new Prisma.Decimal(spendReconciliation.maxAbsoluteDifferenceUsd).gt(0);
   const campaigns=new Map(wire.levels.campaign.map(r=>[r.id,r])),sets=new Map(wire.levels.adset.map(r=>[r.id,r]));
   const parser=new CreativeNameParser(),observed=new Date(wire.observedAtUtc),account=wire.levels.ad_account[0];
   // Check all four independently read totals; only ads/adsets are published as their own levels.
-  for (const level of LEVELS) {
+  if(!archived) for (const level of LEVELS) {
     const sum=wire.levels[level].reduce((s,r)=>s.plus(spend(r)),new Prisma.Decimal(0));
     const imps=wire.levels[level].reduce((s,r)=>s+BigInt(integer(r.impressions,true)),0n);
     const links=wire.levels[level].reduce((s,r)=>s+BigInt(integer(r.link_click)),0n);
@@ -141,11 +146,11 @@ export function normalizeMetaMcpSnapshot(input: unknown, proofInput?:unknown,cat
     if (!metaSpendWithinTolerance(sum,spend(account)) || countsDiffer(account,"impressions",imps,BigInt(integer(account.impressions,true))) || links!==BigInt(integer(account.link_click))||countsDiffer(account,"clicks",clicks,BigInt(integer(account.clicks)))) fail("RECONCILIATION_FAILED","BASIC_TOTALS");
     for(const row of wire.levels[level]){integer(row.reach);fixedDecimal(row.frequency,12,6);}
   }
-  for (const adset of wire.levels.adset) {const parent=campaigns.get(adset.campaign_id);if(!parent||parent.name!==adset.campaign_name)fail("RECONCILIATION_FAILED","PARENT_IDENTITY");}
+  if(!archived) for (const adset of wire.levels.adset) {const parent=campaigns.get(adset.campaign_id);if(!parent||parent.name!==adset.campaign_name)fail("RECONCILIATION_FAILED","PARENT_IDENTITY");}
   const ads=wire.levels.ad.map(row=>{
     const adset=sets.get(row.adset_id),campaign=campaigns.get(row.campaign_id);
-    if(!campaign||campaign.name!==row.campaign_name||(!adset ? !archivedOrphan(row) : adset.campaign_id!==row.campaign_id||adset.name!==row.adset_name))fail("RECONCILIATION_FAILED","PARENT_IDENTITY");
-    const currentMetadata=metadata(campaign,adset??{},row,evidence,derivedIds.has(row.id as string));
+    if(!archived&&(!campaign||campaign.name!==row.campaign_name||(!adset ? !archivedOrphan(row) : adset.campaign_id!==row.campaign_id||adset.name!==row.adset_name)))fail("RECONCILIATION_FAILED","PARENT_IDENTITY");
+    const currentMetadata=metadata(campaign??{},adset??{},row,evidence,derivedIds.has(row.id as string));
     if(spendWarning&&currentMetadata.sourceContext)currentMetadata.sourceContext.spendReconciliation=spendReconciliation;
     const result:MetaApiAd={...common(row),campaignId:row.campaign_id as string,campaignName:row.campaign_name as string,
       adsetId:row.adset_id as string,adsetName:row.adset_name as string,adId:row.id as string,adName:row.name as string,creative:parser.parse(row.name as string),
@@ -156,16 +161,16 @@ export function normalizeMetaMcpSnapshot(input: unknown, proofInput?:unknown,cat
   });
   const adsets=wire.levels.adset.map(row=>{
     const campaign=campaigns.get(row.campaign_id)!;const children=ads.filter(r=>r.adsetId===row.id);
-    if(!metaSpendWithinTolerance(children.reduce((s,r)=>s.plus(r.spendUsd),new Prisma.Decimal(0)),spend(row)) ||
+    if(!archived&&(!metaSpendWithinTolerance(children.reduce((s,r)=>s.plus(r.spendUsd),new Prisma.Decimal(0)),spend(row)) ||
       countsDiffer(row,"impressions",children.reduce((s,r)=>s+BigInt(r.impressions),0n),BigInt(integer(row.impressions,true))) ||
-      children.reduce((s,r)=>s+BigInt(r.inlineLinkClicks),0n)!==BigInt(integer(row.link_click))||countsDiffer(row,"clicks",children.reduce((s,r)=>s+BigInt(r.clicksAll!),0n),BigInt(integer(row.clicks)))) fail("RECONCILIATION_FAILED","BASIC_TOTALS");
-    const currentMetadata=metadata(campaign,row,null,evidence,derivedParentAdsets.has(row.id as string));
+      children.reduce((s,r)=>s+BigInt(r.inlineLinkClicks),0n)!==BigInt(integer(row.link_click))||countsDiffer(row,"clicks",children.reduce((s,r)=>s+BigInt(r.clicksAll!),0n),BigInt(integer(row.clicks))))) fail("RECONCILIATION_FAILED","BASIC_TOTALS");
+    const currentMetadata=metadata(campaign??{},row,null,evidence,derivedParentAdsets.has(row.id as string));
     if(spendWarning&&currentMetadata.sourceContext)currentMetadata.sourceContext.spendReconciliation=spendReconciliation;
     const result:MetaApiAdset={...common(row),campaignId:row.campaign_id as string,campaignName:row.campaign_name as string,
       adsetId:row.id as string,adsetName:row.name as string,sourceRevision:"",currentMetadata,deliveryStatus:currentDeliveryStatus(currentMetadata.adset),startDate:null,endStatus:null};
     result.sourceRevision=hash({accountId:wire.accountId,day:wire.day,transport:"MCP",protocolVersion:"2025-06-18",row:result});result.metadataObservedAt=observed;return result;
   });
-  for(const campaign of wire.levels.campaign){const children=ads.filter(r=>r.campaignId===campaign.id);
+  if(!archived) for(const campaign of wire.levels.campaign){const children=ads.filter(r=>r.campaignId===campaign.id);
     if(!metaSpendWithinTolerance(children.reduce((s,r)=>s.plus(r.spendUsd),new Prisma.Decimal(0)),spend(campaign))||countsDiffer(campaign,"impressions",children.reduce((s,r)=>s+BigInt(r.impressions),0n),BigInt(integer(campaign.impressions,true)))||
       children.reduce((s,r)=>s+BigInt(r.inlineLinkClicks),0n)!==BigInt(integer(campaign.link_click))||countsDiffer(campaign,"clicks",children.reduce((s,r)=>s+BigInt(r.clicksAll!),0n),BigInt(integer(campaign.clicks))))fail("RECONCILIATION_FAILED","BASIC_TOTALS");}
   return {ads,adsets,pageCount:wire.pageCount,accountSpendUsd:spend(account),currencyCode:"USD",timeZone:account.timezone_name as string,requestId:null,transport:"MCP",protocolVersion:"2025-06-18",
@@ -216,7 +221,14 @@ export class MetaMcpAdsClient extends MetaDayReader {
             error.safeCode !== "RECONCILIATION_FAILED" || error.diagnosticCode === "CAPTURE_INVALID") throw error;
         await input.archiveMismatch(raw);
         const projected = projectUndeliveredAds(projectInactiveOrphans(raw));
-        return withArchivedOrphans(exactSpendOrphans(projected)?.links, () => withArchivedCounts(() => normalize(projected)));
+        try {
+          return withArchivedOrphans(exactSpendOrphans(projected)?.links, () => withArchivedCounts(() => normalize(projected)));
+        } catch (retryError) {
+          if (!(retryError instanceof ProviderFailure) || retryError.safeCode!=="RECONCILIATION_FAILED") throw retryError;
+          if(Date.now()>input.deadlineAt)fail("DEADLINE_EXCEEDED");
+          assertMetaOperatingGate("MCP");
+          return archivedMetaSnapshot(raw);
+        }
       }
     } catch(error) {
       if(error!==null && (typeof error==="object"||typeof error==="function"))attachMetaCapture(error,metaCaptureSummary(raw,metaMcpFingerprint(raw)));
@@ -248,20 +260,7 @@ export function normalizeMetaMcpPurchaseSnapshot(input:unknown,bundle:MetaMcpPur
   if(isAd)for(const f of ["videoPlay3sCount","videoPlay25Count","videoPlay50Count","videoPlay75Count","videoPlay100Count"])row.metricUnavailableReasons[f]=isReportingProfile(wire.profile)?(f==="videoPlay3sCount"?"UNSUPPORTED_FIELD":"PARTIAL_METRIC"):"NOT_APPLICABLE";
   const ctx=row.currentMetadata?.sourceContext;if(!ctx)fail("RECONCILIATION_FAILED");
   ctx.purchaseMeasurement=evidence;ctx.purchaseCountValueBasis=isDerived?"DERIVED_PURCHASE_ZERO_RESIDUAL":"SOURCE_SCALAR";ctx.purchaseValueBasis=isDerived?"DERIVED_ZERO_EMPTY_PURCHASE_EVENTS":"SOURCE_MONEY";ctx.rawPurchaseNull=isDerived;
-  if(isReportingProfile(wire.profile)) {
-    const values: MetaReportingMeasurement["values"] = {};
-    for (const field of metaReportingFields(isAd, wire.profile)) {
-      const rawValue = raw[META_REPORTING_FIELDS[field]];
-      const value = rawValue == null ? null : field === "outboundCtrPct" ? Number(rawValue) : Number(integer(rawValue));
-      values[field] = value;
-      (row as unknown as Json)[field] = value;
-      if (value === null) row.metricUnavailableReasons[field] = "PARTIAL_METRIC";
-      else delete row.metricUnavailableReasons[field];
-    }
-    ctx.reportingMeasurement = { profile: wire.profile, rawRowFingerprint: hash(raw), values };
-    row.costPerLandingPageViewUsd = row.landingPageViews != null && row.landingPageViews > 0
-      ? new Prisma.Decimal(row.spendUsd).div(row.landingPageViews).toFixed(4) : null;
-  }
+  attachReporting(row,raw,isAd,wire);
   if(!validCurrentMetadata(row.currentMetadata))fail();
   const {sourceRevision:_revision,metadataObservedAt:_time,...semantic}=row;row.sourceRevision=hash({accountId:wire.accountId,day:wire.day,transport:"MCP",profile:wire.profile,row:semantic});
  };
@@ -276,4 +275,54 @@ export function configuredMetaMcpClient(env:NodeJS.ProcessEnv=process.env):MetaM
   };
   try { return new MetaMcpAdsClient(read(env.DAILY_SYNC_META_MCP_CATALOG_PATH),read(env.DAILY_SYNC_META_MCP_REPORTING_SCHEMA_PATH)); }
   catch { fail(); }
+}
+
+function attachReporting(row:MetaApiAd|MetaApiAdset,raw:Json,isAd:boolean,wire:MetaMcpWireSnapshot) {
+  const ctx=row.currentMetadata?.sourceContext;
+  if(!ctx)fail();
+  if(isReportingProfile(wire.profile)) {
+    const values: MetaReportingMeasurement["values"] = {};
+    for (const field of metaReportingFields(isAd, wire.profile)) {
+      const rawValue = raw[META_REPORTING_FIELDS[field]];
+      const value = rawValue == null ? null : field === "outboundCtrPct" ? Number(rawValue) : Number(integer(rawValue));
+      values[field] = value;
+      (row as unknown as Json)[field] = value;
+      if (value === null) row.metricUnavailableReasons[field] = "PARTIAL_METRIC";
+      else delete row.metricUnavailableReasons[field];
+    }
+    ctx.reportingMeasurement = { profile: wire.profile, rawRowFingerprint: hash(raw), values };
+    row.costPerLandingPageViewUsd = row.landingPageViews != null && row.landingPageViews > 0
+      ? new Prisma.Decimal(row.spendUsd).div(row.landingPageViews).toFixed(4) : null;
+  }
+}
+
+// Only used after a complete, scope-checked V4 capture is archived. Keep
+// independent provider values, never distribute parent differences to ads.
+export function archivedMetaSnapshot(input:MetaMcpWireSnapshot):MetaDaySnapshot {
+  const raw=validateMetaMcpCapture(input);
+  if(raw.profile!=="REPORTING_V4" || raw.moneyUnits.join()!=="USD" ||
+     !raw.levels.ad.length || !raw.levels.adset.length) fail("RECONCILIATION_FAILED","CAPTURE_INVALID");
+  const numeric=(row:Json)=>({...row,...Object.fromEntries(
+    ["impressions","clicks","reach","frequency","link_click"].map(k=>[k,row[k]??"0"]))});
+  const wire={...raw,levels:{...raw.levels,ad:raw.levels.ad.map(numeric),adset:raw.levels.adset.map(numeric)}};
+  const snapshot=mapMetaRows(wire,undefined,new Set(),new Set(),true);
+  const attach=(row:MetaApiAd|MetaApiAdset,source:Json,isAd:boolean)=>{
+    const ctx=row.currentMetadata!.sourceContext!;
+    const missing=["impressions","clicks","reach","frequency","link_click","omni_purchase","omni_purchase_values"]
+      .filter(key=>source[key]===null);
+    ctx.archivedMetrics={rowHash:hash(source),missing};
+    if(source.frequency===null)row.frequency=null;
+    row.purchaseCount=Number(integer(source.omni_purchase??"0"));
+    row.purchaseValueUsd=source.omni_purchase_values===null?"0.0000":metaMcpPurchaseValue(source).toFixed(4);
+    delete row.metricUnavailableReasons.purchaseCount;
+    if(isAd)row.metricUnavailableReasons.videoPlay3sCount="UNSUPPORTED_FIELD";
+    attachReporting(row,source,isAd,raw);
+    if(!validCurrentMetadata(row.currentMetadata))fail();
+    const {sourceRevision,metadataObservedAt,...semantic}=row;
+    row.sourceRevision=hash({accountId:raw.accountId,day:raw.day,transport:"MCP",profile:raw.profile,row:semantic});
+  };
+  snapshot.ads.forEach((row,i)=>attach(row,raw.levels.ad[i],true));
+  snapshot.adsets.forEach((row,i)=>attach(row,raw.levels.adset[i],false));
+  attachMetaCapture(snapshot,metaCaptureSummary(raw,metaMcpFingerprint(raw)));
+  return snapshot;
 }

@@ -30,6 +30,7 @@ export type MetaCurrentMetadata = {
   sourceContext?: { transport: "MCP"; protocolVersion: "2025-06-18";
     actionReportTime: "MCP_PROVIDER_DEFAULT_UNVERIFIED"; budgetValueFormat: "PROVIDER_DECIMAL";measurementEvidence?:MetaMcpMeasurementEvidence;
     linkClickValueBasis?:"SOURCE_SCALAR"|"DERIVED_ZERO_RESIDUAL"|"DERIVED_ZERO_FILTER";rawLinkClickNull?:boolean;
+    archivedMetrics?: { rowHash:string; missing:string[] };
     reportingMeasurement?:MetaReportingMeasurement;spendReconciliation?:MetaSpendReconciliation;
     purchaseMeasurement?:MetaMcpPurchaseMeasurement;purchaseCountValueBasis?:"SOURCE_SCALAR"|"DERIVED_PURCHASE_ZERO_RESIDUAL";
     purchaseValueBasis?:"SOURCE_MONEY"|"DERIVED_ZERO_EMPTY_PURCHASE_EVENTS";rawPurchaseNull?:boolean };
@@ -48,12 +49,18 @@ export function validCurrentMetadata(value: unknown): value is MetaCurrentMetada
   const mcp = value.sourceContext !== undefined;
   if (Object.keys(value).sort().join() !== (mcp ? "ad,adset,budgetUnit,campaign,currencyCode,scope,sourceContext" : "ad,adset,budgetUnit,campaign,currencyCode,scope") ||
       value.scope !== "CURRENT_ACCESSIBLE_ASSETS" || value.currencyCode !== "USD" || value.budgetUnit !== "UNVERIFIED") return false;
-  if (mcp && (!record(value.sourceContext) || Object.keys(value.sourceContext).sort().join() !== ["actionReportTime","budgetValueFormat","protocolVersion","transport",...(value.sourceContext.spendReconciliation===undefined?[]:["spendReconciliation"]),...(value.sourceContext.reportingMeasurement===undefined?[]:["reportingMeasurement"]),...(value.sourceContext.measurementEvidence===undefined?[]:["linkClickValueBasis","measurementEvidence","rawLinkClickNull"]),...(value.sourceContext.purchaseMeasurement===undefined?[]:["purchaseMeasurement","purchaseCountValueBasis","purchaseValueBasis","rawPurchaseNull"])].sort().join() ||
+  if (mcp && (!record(value.sourceContext) || Object.keys(value.sourceContext).sort().join() !== ["actionReportTime","budgetValueFormat","protocolVersion","transport",...(value.sourceContext.archivedMetrics===undefined?[]:["archivedMetrics"]),...(value.sourceContext.spendReconciliation===undefined?[]:["spendReconciliation"]),...(value.sourceContext.reportingMeasurement===undefined?[]:["reportingMeasurement"]),...(value.sourceContext.measurementEvidence===undefined?[]:["linkClickValueBasis","measurementEvidence","rawLinkClickNull"]),...(value.sourceContext.purchaseMeasurement===undefined?[]:["purchaseMeasurement","purchaseCountValueBasis","purchaseValueBasis","rawPurchaseNull"])].sort().join() ||
       value.sourceContext.transport !== "MCP" || value.sourceContext.protocolVersion !== "2025-06-18" ||
       value.sourceContext.actionReportTime !== "MCP_PROVIDER_DEFAULT_UNVERIFIED" || value.sourceContext.budgetValueFormat !== "PROVIDER_DECIMAL" ||
       (value.sourceContext.spendReconciliation!==undefined&&!validMetaSpendReconciliation(value.sourceContext.spendReconciliation)) ||
       (value.sourceContext.measurementEvidence!==undefined&&(!validMcpEvidence(value.sourceContext.measurementEvidence)||!validRowBasis(value.sourceContext))) ||
-      (value.sourceContext.reportingMeasurement!==undefined&&(!validMetaReportingMeasurement(value.sourceContext.reportingMeasurement,value.ad!==null)||value.sourceContext.purchaseMeasurement===undefined)) ||
+      (value.sourceContext.reportingMeasurement!==undefined&&(!validMetaReportingMeasurement(value.sourceContext.reportingMeasurement,value.ad!==null)||(!value.sourceContext.archivedMetrics&&value.sourceContext.purchaseMeasurement===undefined))) ||
+      (value.sourceContext.archivedMetrics!==undefined && (
+        !record(value.sourceContext.archivedMetrics) || Object.keys(value.sourceContext.archivedMetrics).sort().join()!=="missing,rowHash" ||
+        typeof value.sourceContext.archivedMetrics.rowHash!=="string" || !/^[a-f0-9]{64}$/.test(value.sourceContext.archivedMetrics.rowHash) ||
+        !Array.isArray(value.sourceContext.archivedMetrics.missing) || value.sourceContext.archivedMetrics.missing.some(k=>!["impressions","clicks","reach","frequency","link_click","omni_purchase","omni_purchase_values"].includes(k)) ||
+        !record(value.sourceContext.reportingMeasurement) || value.sourceContext.reportingMeasurement.rawRowFingerprint!==value.sourceContext.archivedMetrics.rowHash ||
+        value.sourceContext.purchaseMeasurement!==undefined || value.sourceContext.measurementEvidence!==undefined)) ||
       (value.sourceContext.purchaseMeasurement!==undefined&&!validPurchaseContext(value.sourceContext,value.ad!==null)))) return false;
   if(mcp&&value.ad===null&&record(value.sourceContext)&&value.sourceContext.measurementEvidence!==undefined&&value.sourceContext.linkClickValueBasis!=="SOURCE_SCALAR"&&!(value.sourceContext.linkClickValueBasis==="DERIVED_ZERO_RESIDUAL"&&record(value.sourceContext.measurementEvidence)&&Number.isInteger(value.sourceContext.measurementEvidence.derivedZeroAdsetCount)&&(value.sourceContext.measurementEvidence.derivedZeroAdsetCount as number)>0))return false;
   return validAsset(value.campaign, mcp) && validAsset(value.adset, mcp) && (value.ad === null || validAsset(value.ad, mcp));

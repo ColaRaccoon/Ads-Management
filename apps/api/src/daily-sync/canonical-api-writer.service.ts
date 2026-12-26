@@ -1,3 +1,4 @@
+import { metricDigest } from "./meta-review";
 import { missingLinkDigest } from "./meta-count-review";
 import {validMetaPurchaseReconciliation} from "../domain/meta-purchase-reconciliation";
 import { validMetaSpendReconciliation } from "../domain/meta-spend-reconciliation";
@@ -106,7 +107,25 @@ export class CanonicalApiWriterService {
     if (input.expectedMetaTransport) assertMetaOperatingGate(input.expectedMetaTransport);
     if (input.expectedMetaTransport === "MCP" && [...input.ads, ...input.adsets].some(row => row.actionReportTime !== "MCP_PROVIDER_DEFAULT_UNVERIFIED"))
       syncError("ATTRIBUTION_MISMATCH");
-    if(input.expectedMetaTransport==="MCP"&&[...input.ads,...input.adsets].some(row=>!row.currentMetadata?.sourceContext?.purchaseMeasurement||row.purchaseCount==null||row.purchaseValueUsd==null))
+    const allRows=[...input.ads,...input.adsets];
+    const archived=allRows.some(row=>row.currentMetadata?.sourceContext?.archivedMetrics);
+    if(archived){
+      const receipt=input.metaReceipt;
+      if(input.expectedMetaTransport!=="MCP" || !receipt?.metricDigest ||
+        receipt.key!==`meta-review/${input.runId}/${day}/${receipt.hash}.json.gz` ||
+        !input.ads.length || !input.adsets.length || receipt.rows!==allRows.length ||
+        allRows.some(row=>!row.currentMetadata?.sourceContext?.archivedMetrics) ||
+        metricDigest(allRows.map(row=>[
+          "adId" in row?"ad":"adset","adId" in row?row.adId:row.adsetId,row.adsetId,row.campaignId,
+          row.spendUsd,row.impressions,row.clicksAll,row.inlineLinkClicks,row.reach,row.frequency,
+          row.purchaseCount,row.purchaseValueUsd,row.currentMetadata?.sourceContext?.archivedMetrics?.rowHash
+        ]))!==receipt.metricDigest) syncError("RECONCILIATION_FAILED");
+      input={...input,metaReceipt:{...receipt,excluded:0,orphan:undefined,warnings:[
+        "META_SOURCE_DIFFERENCE",...(receipt.differences??[]),
+        ...(allRows.some(row=>row.currentMetadata?.sourceContext?.archivedMetrics?.missing.length)?["META_MISSING_METRICS"]:[])
+      ]}};
+    }
+    if(input.expectedMetaTransport==="MCP"&&[...input.ads,...input.adsets].some(row=>(!archived&&!row.currentMetadata?.sourceContext?.purchaseMeasurement)||row.purchaseCount==null||row.purchaseValueUsd==null))
       syncError("FIELD_UNSUPPORTED");
     const adKeys = new Set<string>();
     const adsetKeys = new Set<string>();
@@ -136,11 +155,11 @@ export class CanonicalApiWriterService {
     if (reportingTimes.size > 1) invalid("Meta action reporting times differ within the API day.");
     const orphan = input.metaReceipt?.orphan;
     const missing = input.ads.filter(row => !adsetKeys.has(businessKey(input.connectionId,day,row.adsetId)));
-    if (orphan ? input.expectedMetaTransport!=="MCP" || orphan.day!==day || !missing.length ||
-        missing.length!==orphan.count || missingLinkDigest(missing)!==orphan.digest : missing.length!==0)
+    if (!archived && (orphan ? input.expectedMetaTransport!=="MCP" || orphan.day!==day || !missing.length ||
+        missing.length!==orphan.count || missingLinkDigest(missing)!==orphan.digest : missing.length!==0))
       invalid("Meta ad has no matching adset in the complete API day.");
     const adsetById = new Map(input.adsets.map((row) => [row.adsetId, row]));
-    if (input.ads.some((row) => adsetById.has(row.adsetId) && adsetById.get(row.adsetId)?.campaignId !== row.campaignId))
+    if (!archived && input.ads.some((row) => adsetById.has(row.adsetId) && adsetById.get(row.adsetId)?.campaignId !== row.campaignId))
       invalid("Meta ad and adset campaign identities differ in the complete API day.");
     const spendByAdset = new Map<string, Prisma.Decimal>();
     for (const row of input.ads) spendByAdset.set(row.adsetId,
@@ -155,7 +174,7 @@ export class CanonicalApiWriterService {
         [...input.ads,...input.adsets].some(row=>stableMetadataJson(row.currentMetadata?.sourceContext?.spendReconciliation)!==stableMetadataJson(spendEvidence))||
         !adSpend.eq(spendEvidence.adSpendUsd)||!adsetSpend.eq(spendEvidence.adsetSpendUsd)||!absoluteAdsetDifference.eq(spendEvidence.absoluteDifferencesUsd.adToAdset))
         invalid("Meta spend tolerance evidence does not match the complete API day.");
-    }else if(!absoluteAdsetDifference.isZero()||!adSpend.eq(adsetSpend)||[...input.ads,...input.adsets].some(row=>row.currentMetadata?.sourceContext?.spendReconciliation))
+    }else if(!archived&&(!absoluteAdsetDifference.isZero()||!adSpend.eq(adsetSpend)||[...input.ads,...input.adsets].some(row=>row.currentMetadata?.sourceContext?.spendReconciliation)))
       invalid("Meta ad and adset spend totals differ without approved daily evidence.");
     const purchaseEvidence=input.ads[0]?.currentMetadata?.sourceContext?.purchaseMeasurement;
     const purchaseReconciliation=purchaseEvidence?.purchaseCountReconciliation;
@@ -173,6 +192,8 @@ export class CanonicalApiWriterService {
       runId: input.runId, generation: input.generation, unitKey: day,
       metricDate: input.metricDate, checkpointValue: input.metaReceipt?.key ?? input.checkpointValue,
       metaReceipt:input.metaReceipt,
+      metaValueDifference:!!purchaseEvidence && [purchaseEvidence.adPurchaseValueUsd,purchaseEvidence.selectedAdsetPurchaseValueUsd]
+        .some(value=>!new Prisma.Decimal(value).eq(purchaseEvidence.accountPurchaseValueUsd)),
       ...(spendEvidence?{metaSpendReconciliation:spendEvidence}:{}),
       ...(purchaseReconciliation?{metaPurchaseReconciliation:purchaseReconciliation}:{}),
       slices: [
@@ -542,7 +563,7 @@ function metaMeasures(row: MetaApiAd | MetaApiAdset, isAd: boolean) {
   conditionalCount(row, "resultCount");
   count(row.reach, "reach", true);
   if (isAd) conditionalCount(row, "purchaseCount");
-  const purchaseContext=row.currentMetadata?.sourceContext?.purchaseMeasurement;
+  const purchaseContext=row.currentMetadata?.sourceContext?.purchaseMeasurement??row.currentMetadata?.sourceContext?.archivedMetrics;
   if(purchaseContext){
     if(row.purchaseCount==null||row.purchaseValueUsd==null)invalid("MCP purchases require explicit count and value.");
     if(!isAd)conditionalCount(row,"purchaseCount");decimal(row.purchaseValueUsd!,14,4,"purchaseValueUsd");

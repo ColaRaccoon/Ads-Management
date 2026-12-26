@@ -247,6 +247,8 @@ export class StorefrontReadService {
           ...(!singleCurrency(provider) ? ["MIXED_ACCOUNT_CURRENCIES"] : [])])] };
     });
     channels.push({ provider: "KAKAO", amount: null, currency: "KRW", spendKrw: null, complete: false, state: "NOT_CONNECTED", missingDates: dates, warningCodes: ["KAKAO_NOT_CONNECTED"] });
+    for (const row of coverage) if (row.provider==="META")
+      for (const code of row.warningCodes) if (code.startsWith("META_")) warningCodes.add(code);
     warningCodes.add("KAKAO_NOT_CONNECTED");
     // An unconnected channel is unknown spend. Known totals remain useful, but
     // cannot become the denominator of an apparently complete overall MER.

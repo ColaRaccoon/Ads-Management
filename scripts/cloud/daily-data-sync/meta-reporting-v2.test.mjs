@@ -317,3 +317,46 @@ test('archived ads retain attributed purchases and spend when delivery is provab
  assert.equal(day.ads[0].spendUsd,'10.0000');
  sibling.impressions='99';assert.equal(projectUndeliveredAds(wire),wire);
 });
+
+import {MetaMcpAdsClient} from '../../../apps/api/src/daily-sync/meta-mcp-ads.client.ts';
+import {aggregateMetaProviderPurchases} from '../../../apps/api/src/metrics/meta-provider-purchases.ts';
+import {Prisma} from '@prisma/client';
+for(const field of ['amount_spent','omni_purchase','link_click','impressions','clicks','mixed'])test('complete Meta '+field+' mismatch publishes both original levels with warnings',async()=>{
+ const {wire,catalog}=fixture('REPORTING_V4');
+   const reporting = { server: catalog.server, reportingTool: { name: 'ads_get_ad_entities', annotations: { readOnlyHint: true, destructiveHint: false }, inputSchema: { properties: Object.fromEntries(['ad_account_id', 'fields', 'level', 'time_range', 'time_increment', 'object_state', 'include_additional_context', 'client_conversation_id', 'cursor', 'limit'].map(k => [k, { type: k === 'limit' ? 'integer' : 'string' }])) }, outputSchema: { properties: { ad_entities: { type: 'string' } } } } };
+ const ad=wire.levels.ad[0];
+ if(field==='amount_spent')ad.amount_spent.value='999.99';
+ else if(field==='mixed'){
+   ad.amount_spent.value='9000';
+   Object.assign(ad,{clicks:null,reach:null,frequency:null,impressions:null,link_click:null,omni_purchase:null,omni_purchase_values:null});
+ }else ad[field]='789';
+ const old={...process.env};
+ try{
+  process.env.DAILY_SYNC_META_TRANSPORT='MCP';process.env.DAILY_SYNC_META_MCP_USE_CASE='OWN_ACCOUNT_INTERNAL_REPORTING';
+  const reader=new MetaMcpAdsClient(catalog,reporting,{fetchDay:async()=>wire});
+  let receipt;
+  const runId='test';
+  const scope={accountId:wire.accountId,day:wire.day,zone:wire.levels.ad_account[0].timezone_name,currency:'USD',runId};
+  const options={...scope,deadlineAt:Date.now()+60000,settings:{actionReportTime:'MCP_PROVIDER_DEFAULT_UNVERIFIED',attributionWindows:[]},
+    archiveMismatch:async raw=>{receipt=await archiveMetaDay({put:async({body,expectedHashSha256})=>({size:body.length,hash:expectedHashSha256})},raw,scope)}};
+  const day=await reader.fetchDay(options);
+  const writer=new CanonicalApiWriterService({}, {publishUnit:async p=>p},{},{},{});
+  const publish={...day,runId,connectionId:'11111111-1111-4111-8111-111111111111',metricDate:new Date(wire.day),expectedMetaTransport:'MCP',metaReceipt:receipt};
+  const result=await writer.publishMetaDay(publish);
+  assert.ok(result.metaReceipt.warnings.includes('META_SOURCE_DIFFERENCE'));
+  assert.deepEqual(result.slices.map(s=>s.totalAmount.toString()),[ad.amount_spent.value,'10']);
+  const metrics=aggregateMetaProviderPurchases(day.ads.map(row=>({...row,source:'API',spendUsd:new Prisma.Decimal(row.spendUsd),purchaseValueUsd:new Prisma.Decimal(row.purchaseValueUsd)})));
+  assert.equal(metrics.providerPurchaseCount,Number(ad.omni_purchase));
+  assert.equal(day.ads[0].inlineLinkClicks,Number(ad.link_click));
+  assert.equal(day.ads[0].clicksAll,Number(ad.clicks));
+  assert.equal(day.ads[0].impressions,ad.impressions??'0');
+  if(field==='mixed'){
+    assert.equal(day.ads[0].frequency,null);
+    assert.ok(result.metaReceipt.warnings.includes('META_MISSING_METRICS'));
+    assert.ok(result.metaReceipt.warnings.includes('META_SPEND_MISMATCH'));
+  }
+  await assert.rejects(writer.publishMetaDay({...publish,metaReceipt:undefined}));
+  day.ads[0].spendUsd='111.0000';await assert.rejects(writer.publishMetaDay(publish));
+  wire.paginationComplete=false;await assert.rejects(reader.fetchDay(options));
+ }finally{process.env=old}
+});
