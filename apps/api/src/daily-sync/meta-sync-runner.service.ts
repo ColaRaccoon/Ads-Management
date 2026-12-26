@@ -218,7 +218,7 @@ export class MetaSyncRunnerService {
             expectedMetaTransport: transport,
             pageCount: snapshot.pageCount });
           // Readback is informational. A failed read must never retry a committed write.
-          if (archive.receipt || run.requestKey.startsWith("recovery:m4:"))
+          if (archive.receipt || run.requestKey.startsWith("recovery:m5:"))
             await this.verifyPublishedSpend(runId,claim.connectionId,metricDate)
               .catch(()=>this.logger.warn("META_SPEND_READBACK_FAILED"));
           this.logger.log(JSON.stringify({event:"META_DAY_SUCCEEDED",runId,day:unit.unitKey,

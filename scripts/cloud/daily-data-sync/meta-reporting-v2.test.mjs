@@ -295,7 +295,25 @@ test('archived inactive ad with missing delivery metrics and a retained sibling 
 
 import {scheduledRunDayCount} from '../../../apps/api/src/daily-sync/schedule-definition.ts';
 test('Meta recovery is one day for current and prior request keys',()=>{
- for(const version of [2,3,4]) assert.equal(scheduledRunDayCount({
+ for(const version of [2,3,4,5]) assert.equal(scheduledRunDayCount({
    provider:'META',requestKey:'recovery:m'+version+':2026-12-25:1798239600000'
  }),1);
+});
+
+import {projectUndeliveredAds} from '../../../apps/api/src/daily-sync/meta-review.ts';
+test('archived ads retain attributed purchases and spend when delivery is provably zero',()=>{
+ const input=fixture('REPORTING_V4'), {wire}=input, ad=wire.levels.ad[0];
+ const sibling=structuredClone(ad);
+ sibling.id='888'; sibling.amount_spent.value='0';
+ for(const f of ['omni_purchase','offsite_conversion_fb_pixel_purchase','link_click'])sibling[f]='0';
+ for(const f of ['omni_purchase_values','offsite_conversion_fb_pixel_purchase_values'])sibling[f].value='0';
+ wire.levels.ad.push(sibling);
+ for(const f of ['impressions','clicks','reach','frequency'])ad[f]=null;
+ const projected=projectUndeliveredAds(wire);
+ assert.equal(ad.clicks,null);
+ const day=normalize({...input,wire:projected});
+ assert.equal(day.ads.length,2);
+ assert.equal(day.ads[0].purchaseCount,Number(ad.omni_purchase));
+ assert.equal(day.ads[0].spendUsd,'10.0000');
+ sibling.impressions='99';assert.equal(projectUndeliveredAds(wire),wire);
 });

@@ -115,3 +115,26 @@ export async function readMetaReview(storage: FileStorage, key: string, runId: s
   });
   return {day,observedAt:wire.observedAtUtc,levels};
 }
+
+// Only run on validated, durably archived data. Nonnegative delivery counts
+// must have no remainder in the same adset, even during relaxed review.
+export function projectUndeliveredAds(wire: MetaMcpWireSnapshot) {
+  if (wire.profile !== "REPORTING_V4") return wire;
+  const fields = ["impressions","clicks","reach","frequency"];
+  const eligible = new Set<unknown>();
+  for (const parent of wire.levels.adset) {
+    const children = wire.levels.ad.filter(row => row.adset_id === parent.id);
+    const missing = children.filter(row => fields.every(field => row[field] === null));
+    if (!missing.length || !["impressions","clicks"].every(field =>
+      typeof parent[field] === "string" &&
+      children.every(row => typeof row[field] === "string" || missing.includes(row)) &&
+      children.reduce((sum,row)=>sum+BigInt((row[field] ?? "0") as string),0n) === BigInt(parent[field] as string))) continue;
+    for (const row of missing) eligible.add(row.id);
+  }
+  if (!eligible.size) return wire;
+  // No impressions implies no reach. Frequency is undefined and restored
+  // to null on the published row after the numeric proof checks.
+  const ad = wire.levels.ad.map(row => eligible.has(row.id) ?
+    {...row,impressions:"0",clicks:"0",reach:"0",frequency:"0"} : row);
+  return {...wire,levels:{...wire.levels,ad}};
+}

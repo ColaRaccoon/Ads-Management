@@ -1,5 +1,5 @@
 import { archivedOrphan, withArchivedOrphans, countsDiffer, withArchivedCounts } from "./meta-count-review";
-import { exactSpendOrphans, projectInactiveOrphans } from "./meta-review";
+import { exactSpendOrphans, projectInactiveOrphans, projectUndeliveredAds } from "./meta-review";
 import { metaSpendWithinTolerance, metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { META_REPORTING_FIELDS, metaReportingFields, isReportingProfile, MetaReportingMeasurement } from "../domain/meta-reporting-measurements";
 import { markMetaFailureStage, metaReconciliationFailure, MetaReconciliationReason } from "./meta-failure-diagnostic";
@@ -195,6 +195,18 @@ export class MetaMcpAdsClient extends MetaDayReader {
     const proof=needsProof?createMetaMcpResidualProof(wire,this.catalog):undefined;
     const normalized=normalizeMetaMcpPurchaseSnapshot(wire,{version:1,transport:"META_ADS_MCP",linkProof:proof,purchaseProof:createMetaMcpPurchaseResidualProof(wire,this.catalog)},this.catalog);
     if(Date.now()>input.deadlineAt)fail("DEADLINE_EXCEEDED");assertMetaOperatingGate("MCP");
+    if (wire !== raw) {
+      const original = new Map(raw.levels.ad.map(row=>[row.id,row]));
+      for (const row of normalized.ads) {
+        const source = original.get(row.adId);
+        if (source?.frequency !== null) continue;
+        row.frequency = null;
+        const measurement = row.currentMetadata?.sourceContext?.reportingMeasurement;
+        if (measurement) measurement.rawRowFingerprint = hash(source);
+        const {sourceRevision:_revision,metadataObservedAt:_time,...semantic}=row;
+        row.sourceRevision=hash({accountId:wire.accountId,day:wire.day,transport:"MCP",profile:wire.profile,row:semantic});
+      }
+    }
     attachMetaCapture(normalized,metaCaptureSummary(raw,metaMcpFingerprint(raw)));return normalized;
     };
     try {
@@ -203,7 +215,7 @@ export class MetaMcpAdsClient extends MetaDayReader {
         if (!input.archiveMismatch || !(error instanceof ProviderFailure) ||
             error.safeCode !== "RECONCILIATION_FAILED" || error.diagnosticCode === "CAPTURE_INVALID") throw error;
         await input.archiveMismatch(raw);
-        const projected = projectInactiveOrphans(raw);
+        const projected = projectUndeliveredAds(projectInactiveOrphans(raw));
         return withArchivedOrphans(exactSpendOrphans(projected)?.links, () => withArchivedCounts(() => normalize(projected)));
       }
     } catch(error) {
