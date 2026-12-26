@@ -292,3 +292,10 @@ test('archived inactive ad with missing delivery metrics and a retained sibling 
  blank.clicks='1';assert.equal(projectInactiveOrphans(wire),wire);
  blank.clicks='0';wire.levels.ad.shift();assert.equal(projectInactiveOrphans(wire),wire);
 });
+
+import {scheduledRunDayCount} from '../../../apps/api/src/daily-sync/schedule-definition.ts';
+test('Meta recovery is one day for current and prior request keys',()=>{
+ for(const version of [2,3,4]) assert.equal(scheduledRunDayCount({
+   provider:'META',requestKey:'recovery:m'+version+':2026-12-25:1798239600000'
+ }),1);
+});
