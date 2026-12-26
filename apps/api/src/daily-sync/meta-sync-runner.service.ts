@@ -198,7 +198,10 @@ export class MetaSyncRunnerService {
                 rows:archive.receipt.rows, exactSpend:archive.receipt.orphan?.spend,
                 missingSets:raw.missingParentIds?.adset.length, missingCampaigns:raw.missingParentIds?.campaign.length,
                 verifiedMissingLinks:archive.receipt.orphan?.count ?? 0,
-                inactiveOrphans:archive.receipt.excluded, hash:archive.receipt.hash}));
+                excludedInactiveAds:archive.receipt.excluded,
+                nullMetrics:Object.fromEntries(Object.entries(raw.levels).map(([level,rows])=>[level,
+                  Object.fromEntries(["impressions","clicks","reach","frequency","link_click"].map(field=>
+                    [field,rows.filter(row=>row[field]===null).length]))])), hash:archive.receipt.hash}));
             }} : {}) });
           failureStage = "META_NORMALIZE";
           assertMetaOperatingGate(transport);
@@ -215,7 +218,7 @@ export class MetaSyncRunnerService {
             expectedMetaTransport: transport,
             pageCount: snapshot.pageCount });
           // Readback is informational. A failed read must never retry a committed write.
-          if (archive.receipt || run.requestKey.startsWith("recovery:m3:"))
+          if (archive.receipt || run.requestKey.startsWith("recovery:m4:"))
             await this.verifyPublishedSpend(runId,claim.connectionId,metricDate)
               .catch(()=>this.logger.warn("META_SPEND_READBACK_FAILED"));
           this.logger.log(JSON.stringify({event:"META_DAY_SUCCEEDED",runId,day:unit.unitKey,

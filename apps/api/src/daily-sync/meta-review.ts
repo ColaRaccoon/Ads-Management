@@ -28,7 +28,13 @@ function inactive(row: Row) {
 // Only a working copy is filtered. Never fabricate a parent or move performance to another set.
 export function projectInactiveOrphans(raw: MetaMcpWireSnapshot) {
   const missing = new Set(raw.missingParentIds?.adset);
-  const ad = raw.levels.ad.filter(row => !missing.has(String(row.adset_id)) || !inactive(row));
+  // A zero-spend placeholder can have a real parent but no delivery metrics.
+  // Keep it in the archive. Never remove the last child of a reported set.
+  const placeholder = (row: Row) => raw.profile === "REPORTING_V4" &&
+    ["impressions","clicks","reach","frequency"].some(field => row[field] === null) && inactive(row);
+  const retained = new Set(raw.levels.ad.filter(row => !placeholder(row)).map(row => row.adset_id));
+  const ad = raw.levels.ad.filter(row => missing.has(String(row.adset_id))
+    ? !inactive(row) : !retained.has(row.adset_id) || !placeholder(row));
   if (!ad.length || ad.length === raw.levels.ad.length) return raw;
   const remaining = [...raw.levels.adset,...ad];
   const setIds = new Set(ad.map(row=>row.adset_id));

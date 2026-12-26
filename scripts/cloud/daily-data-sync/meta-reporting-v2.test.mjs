@@ -277,3 +277,18 @@ test(`exact spend preserves ${ads} ads referencing ${sets} missing sets without 
  assert.equal(exactSpendOrphans(wire),undefined);
 });
 }
+
+test('archived inactive ad with missing delivery metrics and a retained sibling does not block the day',()=>{
+ const input=fixture('REPORTING_V4'), {wire}=input, blank=structuredClone(wire.levels.ad[0]);
+ blank.id='888';
+ for(const f of ['impressions','clicks','reach','frequency','link_click','omni_purchase','offsite_conversion_fb_pixel_purchase',...metaReportingFields(true,'REPORTING_V4').map(k=>META_REPORTING_FIELDS[k])])blank[f]='0';
+ for(const f of ['amount_spent','omni_purchase_values','offsite_conversion_fb_pixel_purchase_values'])blank[f].value='0';
+ blank.reach=null;blank.frequency=null;blank.link_click=null;
+ wire.levels.ad.push(blank);
+ assert.throws(()=>normalize(input));
+ const projected=projectInactiveOrphans(wire);
+ assert.equal(normalize({...input,wire:projected}).ads.length,1);
+ assert.equal(wire.levels.ad.length,2);
+ blank.clicks='1';assert.equal(projectInactiveOrphans(wire),wire);
+ blank.clicks='0';wire.levels.ad.shift();assert.equal(projectInactiveOrphans(wire),wire);
+});
