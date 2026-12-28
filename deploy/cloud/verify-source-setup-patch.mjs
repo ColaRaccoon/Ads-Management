@@ -132,6 +132,48 @@ if (profile === 'reporting') {
     'runtime-prisma.js', 'runtime-prisma.test.js',
     'types.js', 'unified-performance.module.js'
   ]) expected.add(`unified-performance/${name}`);
+  // Explicitly enumerate the optional Smart Store module. No legacy exceptions.
+  for (const name of [
+    'access.js',
+    'connection.js',
+    'domain/ad-mapping-engine.js',
+    'domain/ad-upload-budget.js',
+    'domain/ads.service.js',
+    'domain/audit-log.service.js',
+    'domain/campaign-mapping.service.js',
+    'domain/crypto.service.js',
+    'domain/database.service.js',
+    'domain/helpers.js',
+    'domain/index.js',
+    'domain/naver-commerce.service.js',
+    'domain/naver-request.js',
+    'domain/operation.service.js',
+    'domain/order-group-matcher.js',
+    'domain/order-mapping.service.js',
+    'domain/order-sync-batch.service.js',
+    'domain/order-sync.service.js',
+    'domain/profit-summary.service.js',
+    'domain/profit.service.js',
+    'domain/query-builders.js',
+    'domain/sales-unit-auto-mapper.js',
+    'domain/shared/ad-upload.js',
+    'domain/shared/index.js',
+    'domain/shared/normalization.js',
+    'domain/shared/profit.js',
+    'domain/shared/types.js',
+    'domain/signature-enrichment.js',
+    'domain/snapshot-scope.js',
+    'domain/store.service.js',
+    'mappings.controller.js',
+    'query.js',
+    'read-profits.js',
+    'runtime.js',
+    'smartstore.controller.js',
+    'smartstore.module.js',
+    'sync.service.js',
+    'uploads.controller.js',
+    'write-control.js'
+  ]) expected.add(`smartstore/${name}`);
 }
 if (!baseline || !compiled) throw Error('Two compiled directories required');
 let checked = 0, changed = 0;

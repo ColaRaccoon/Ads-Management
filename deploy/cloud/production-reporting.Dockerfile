@@ -45,6 +45,7 @@ COPY --from=build --chown=node:node /build/apps/api/dist /srv/app/apps/api/dist
 COPY --from=build --chown=node:node /build/apps/web/.next/standalone /srv/app/
 COPY --from=build --chown=node:node /build/apps/web/.next/static /srv/app/apps/web/.next/static
 COPY --chown=node:node deploy/cloud/production-source-launch.mjs /srv/app/deploy/cloud/production-source-launch.mjs
+COPY --chown=node:node deploy/cloud/certs/supabase-prod-ca-2021.crt /srv/app/deploy/cloud/certs/supabase-prod-ca-2021.crt
 COPY deploy/cloud/assert-runtime-closure.mjs /assert-runtime-closure.mjs
 RUN node /assert-runtime-closure.mjs /srv/app && rm /assert-runtime-closure.mjs
 USER node

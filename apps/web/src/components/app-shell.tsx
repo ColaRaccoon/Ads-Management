@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePathname } from "next/navigation";
-import { Suspense } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -11,6 +11,7 @@ import {
   History,
   Home,
   LogOut,
+  Menu,
   Package,
   Settings,
   ShieldCheck,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { Permission, roleLabel } from "@/features/auth/auth-types";
 import { useAuth } from "@/features/auth/use-auth";
+import { tabs, useSmartstoreAccess } from "@/features/smartstore/access";
 import { influencerListOptions, influencerResource } from "@/features/influencers/influencer-queries";
 import { DateRangePicker } from "./date-range-picker";
 import { GoogleDateRangePicker } from "./google-date-range-picker";
@@ -89,17 +91,30 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
   }
 ];
 
+const smartstoreGroup = {
+  label: "스마트스토어",
+  items: tabs.map(([tab, label]): NavItem => ({
+    href: "/smartstore/" + tab,
+    label,
+    icon: ({ orders: ShoppingCart, mappings: Shuffle, uploads: Upload, profits: TrendingUp })[tab],
+    requiredPermission: "data.read"
+  }))
+};
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, can, logout } = useAuth();
   const queryClient = useQueryClient();
-  const visibleGroups = visibleNavGroups(can);
+  const { flags } = useSmartstoreAccess();
+  const onSmartstore = pathname.startsWith("/smartstore/");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const visibleGroups = visibleNavGroups(can, !!flags);
   const prefetchInfluencers = () => {
     void queryClient.prefetchQuery(influencerListOptions(1));
   };
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={onSmartstore ? "app-shell smartstore-shell" : "app-shell"}>
+      <aside className="sidebar" id="site-navigation" data-open={onSmartstore && menuOpen}>
         <div className="brand">
           <strong>Meta Ads Performance Hub</strong>
           <span>CSV performance operations</span>
@@ -112,8 +127,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 const Icon = item.icon;
                 const active = pathname === item.href || (item.href !== "/storefront" && pathname.startsWith(`${item.href}/`));
                 const prefetchData = item.href === influencerResource && !active ? prefetchInfluencers : undefined;
+                if (onSmartstore && item.href.startsWith("/smartstore/")) return (
+                  <Suspense key={item.href} fallback={null}>
+                    <SmartstoreLink item={item} active={active} close={() => setMenuOpen(false)} />
+                  </Suspense>
+                );
                 return (
                   <Link key={item.href} className={active ? "active" : ""} href={item.href}
+                    onClick={onSmartstore ? () => setMenuOpen(false) : undefined}
                     onMouseEnter={prefetchData} onFocus={prefetchData} onNavigate={prefetchData}>
                     <Icon size={17} />
                     {item.label}
@@ -127,11 +148,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="main">
         <header className="topbar">
           <div className="toolbar">
+            {onSmartstore && <button type="button" className="button smartstore-menu" aria-expanded={menuOpen}
+              aria-controls="site-navigation" onClick={() => setMenuOpen(open => !open)}><Menu size={16} />전체 메뉴</button>}
             <Activity size={18} color="#146c63" />
             <strong>운영 대시보드</strong>
           </div>
           <Suspense fallback={<div className="toolbar" />}>
-            {pathname === "/products/performance" || pathname === "/storefront/influencers" || pathname.startsWith("/storefront/oauth/") ? null : pathname.startsWith("/google/") ? <GoogleDateRangePicker /> : <DateRangePicker />}
+            {onSmartstore || pathname === "/products/performance" || pathname === "/storefront/influencers" || pathname.startsWith("/storefront/oauth/") ? null : pathname.startsWith("/google/") ? <GoogleDateRangePicker /> : <DateRangePicker />}
           </Suspense>
           <div className="account-toolbar">
             <div className="account-summary">
@@ -150,11 +173,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function visibleNavGroups(can: (permission: Permission) => boolean) {
-  return navGroups
+export function visibleNavGroups(can: (permission: Permission) => boolean, showSmartstore = false) {
+  const groups = showSmartstore ? [...navGroups.slice(0, -1), smartstoreGroup, ...navGroups.slice(-1)] : navGroups;
+  return groups
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => can(item.requiredPermission))
     }))
     .filter((group) => group.items.length > 0);
+}
+
+function SmartstoreLink({ item, active, close }: { item: NavItem; active: boolean; close: () => void }) {
+  const search = useSearchParams();
+  const params = new URLSearchParams();
+  for (const key of ["storeId", "dateFrom", "dateTo"]) {
+    const value = search.get(key);
+    if (value) params.set(key, value);
+  }
+  const Icon = item.icon;
+  return <Link className={active ? "active" : ""} aria-current={active ? "page" : undefined}
+    href={params.size ? item.href + "?" + params : item.href} onClick={close}>
+    <Icon size={17} />{item.label}
+  </Link>;
 }

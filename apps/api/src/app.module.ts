@@ -20,6 +20,7 @@ import { StorefrontModule } from "./storefront/storefront.module";
 import { InfluencerModule } from "./influencers/influencer.module";
 import { GoogleModule } from "./google/google.module";
 import { UnifiedPerformanceModule } from "./unified-performance/unified-performance.module";
+import { SmartstoreModule } from "./smartstore/smartstore.module";
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { UnifiedPerformanceModule } from "./unified-performance/unified-performa
     InfluencerModule,
     GoogleModule,
     UnifiedPerformanceModule,
+    SmartstoreModule,
     UploadsModule,
     ProductsModule,
     MappingsModule,
