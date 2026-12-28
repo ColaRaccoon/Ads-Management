@@ -15,6 +15,7 @@ import { DatabaseService } from "./database.service";
 import { createId, ensureKstDateRange, nowIso } from "./helpers";
 
 export interface OrderSyncRequest {
+  homeRoute?: true;
   mode?: OrderSyncMode;
   dateFrom?: string;
   dateTo?: string;
@@ -43,7 +44,9 @@ export class OrderSyncBatchService {
     const key = input.idempotencyKey ?? createId();
     if (typeof key !== "string" || key.length < 8 || key.length > 128)
       throw new BadRequestException("INVALID_IDEMPOTENCY_KEY");
+    const route = input.homeRoute ? { homeRoute: true as const } : {};
     const fingerprintInput = {
+      ...route,
       mode,
       dateFrom: input.dateFrom ?? null,
       dateTo: input.dateTo ?? null,
@@ -117,6 +120,7 @@ export class OrderSyncBatchService {
               dateTo: kstDay(Date.parse(legacyCutoff ?? now)),
             });
       const batch: OrderSyncBatch = {
+        ...route,
         origin: "SMARTSTORE",
         id: createId(),
         idempotencyKey: key,
@@ -420,6 +424,7 @@ export class OrderSyncBatchService {
     const updatedAt = times.sort().at(-1) ?? batch.createdAt;
     return {
       batchId: id,
+      ...(batch.homeRoute ? { homeRoute: true } : {}),
       statusUrl: `/api/v1/order-sync-batches/${id}`,
       mode: batch.mode,
       requestedCutoffAt: batch.requestedCutoffAt,

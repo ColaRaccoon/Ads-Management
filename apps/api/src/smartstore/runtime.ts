@@ -2,29 +2,39 @@ import { BadRequestException, ConflictException, HttpException, NotFoundExceptio
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
 import { createSmartstoreDomain, type SmartstoreDomain } from "./domain";
-import { type Action } from "./access";
+import { type Action, unavailable } from "./access";
 import { AdUploadLimitException } from "./domain/ad-upload-budget";
 import { withWriter, type Lease } from "./write-control";
+import { homeConfig, homeTransport } from "./home-transport";
 
 export function mutate<T>(
   action: Action,
   actorId: string,
   work: (domain: SmartstoreDomain, session: Client) => Promise<T>,
+  homeRoute = false,
 ) {
   return withWriter(action, async (lease) => {
-    const domain = openDomain(action, actorId, lease);
+    const config = homeRoute ? homeConfig() : undefined;
+    if (homeRoute && (action !== "sync" || !config || process.env.NODE_ENV !== "production")) unavailable();
+    const home = config ? homeTransport(config) : undefined;
     try {
-      return await work(domain, lease.session);
+      const domain = openDomain(action, actorId, lease, home?.transport);
+      try {
+        return await work(domain, lease.session);
+      } finally {
+        await domain.close();
+      }
     } catch (error) {
       throw safeFailure(error);
     } finally {
-      await domain.close();
+      home?.close();
     }
   });
 }
-function openDomain(action: Action, actorId: string, lease: Lease) {
+function openDomain(action: Action, actorId: string, lease: Lease, naverFetch?: typeof fetch) {
   return createSmartstoreDomain({
     connectionString: lease.connectionString,
+    naverFetch,
     assertWrite: lease.assertWrite,
     actorId,
     masterKey: action === "sync" ? process.env.SMARTSTORE_MASTER_KEY : undefined,

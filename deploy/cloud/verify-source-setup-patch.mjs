@@ -164,6 +164,7 @@ if (profile === 'reporting') {
     'domain/signature-enrichment.js',
     'domain/snapshot-scope.js',
     'domain/store.service.js',
+    'home-transport.js',
     'mappings.controller.js',
     'query.js',
     'read-profits.js',

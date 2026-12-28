@@ -10,6 +10,7 @@ import {
 import type { AuthenticatedRequest } from "../auth/auth.types";
 import { setTimeout as delay } from "node:timers/promises";
 import { HeavyOperationGate } from "../common/heavy-operation";
+import { homeConfig } from "./home-transport";
 import { resolve } from "node:path";
 import { validateSupabaseDatabaseTarget } from "../common/supabase-database-target";
 
@@ -24,6 +25,7 @@ export function smartstoreFlags(env = process.env) {
     enabled,
     sync,
     syncAll: sync && env.SMARTSTORE_SYNC_ALL_ENABLED === "true",
+    ...(sync && homeConfig(env) ? { homeSync: true } : {}),
     mapping: write && env.SMARTSTORE_MAPPING_ENABLED === "true",
     upload: write && env.SMARTSTORE_UPLOAD_ENABLED === "true",
     recalculate: write && env.SMARTSTORE_RECALCULATE_ENABLED === "true",

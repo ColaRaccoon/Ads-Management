@@ -533,6 +533,7 @@ export interface OrderSyncError {
   traceId?: string;
 }
 export interface OrderSyncBatch {
+  homeRoute?: true;
   origin?: "SMARTSTORE";
   id: string;
   idempotencyKey: string;
@@ -577,6 +578,7 @@ export interface OrderSyncState {
   updatedAt: string;
 }
 export interface OrderSyncBatchView {
+  homeRoute?: true;
   statusUrl?: string;
   batchId: string;
   mode: OrderSyncMode;

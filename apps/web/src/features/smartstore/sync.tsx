@@ -6,13 +6,14 @@ import { api } from "./access";
 import { kst, type Scope, smartstoreKey, validDate } from "./model";
 
 type Batch = {
+  homeRoute?: true;
   batchId: string; status: string; requestedRange: { dateFrom: string; dateTo: string };
   counts: { target: number; queued: number; running: number; failed: number; succeeded: number; skipped: number };
   items: Array<{ storeId: string; storeName: string; status: string; error?: { safeMessage: string } | null;
     progress?: { fetchedCount?: number; committedCount?: number; totalCount?: number } | null;
     result?: { summaryStatus?: string } | null }>;
 };
-type Pending = { idempotencyKey: string } & (
+type Pending = { idempotencyKey: string; homeRoute?: true } & (
   { action: "start"; storeId: string | null; allStores: boolean; date: string } |
   { action: "retry-failed" | "retry-summary" | "resume"; batchId: string }
 );
@@ -25,21 +26,27 @@ const summaryWarning = (item: Batch["items"][number]) => item.result?.summarySta
 const root = "/sync-batches";
 
 export function syncRequest(pending: Pending) {
+  if (pending.homeRoute !== undefined && (pending.homeRoute !== true || pending.action === "retry-summary"))
+    throw new Error("Invalid sync route");
+  const route = pending.homeRoute ? { homeRoute: true } : {};
   const id = /^[a-zA-Z0-9_-]{1,100}$/;
   if (typeof pending.idempotencyKey !== "string" || pending.idempotencyKey.length < 8 || !id.test(pending.idempotencyKey)) throw new Error("Invalid request key");
   if (pending.action === "start" && validDate(pending.date) &&
       (pending.allStores === true ? pending.storeId === null : pending.allStores === false && typeof pending.storeId === "string" && id.test(pending.storeId))) {
     const { storeId, allStores, date, idempotencyKey } = pending;
-    return { path: api + root, body: { storeId, allStores, date, idempotencyKey } };
+    return { path: api + root, body: { storeId, allStores, date, idempotencyKey, ...route } };
   }
   if (pending.action !== "start" && ["retry-failed", "retry-summary", "resume"].includes(pending.action) && typeof pending.batchId === "string" && id.test(pending.batchId)) {
-    return { path: api + root + "/" + pending.batchId + "/" + pending.action, body: { idempotencyKey: pending.idempotencyKey } };
+    return { path: api + root + "/" + pending.batchId + "/" + pending.action, body: { idempotencyKey: pending.idempotencyKey, ...route } };
   }
   throw new Error("Invalid sync action");
 }
 
 export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
   const [date, setDate] = useState(scope.dateTo);
+  const [useHome, setUseHome] = useState(false);
+  const homeAvailable = scope.flags.homeSync === true;
+  useEffect(() => { setUseHome(false); }, [scope.userId, scope.store.id, homeAvailable, canRun]);
   const [selected, select] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,6 +94,12 @@ export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
 
   async function submit(request: Pending) {
     if (lock.current || !canRun || (request.action === "start" && request.allStores && !allowAll)) return;
+    if (request.homeRoute && !homeAvailable) {
+      setError("집 회선을 사용할 수 없어 요청을 중단했습니다.");
+      return;
+    }
+    if (request.homeRoute && request.action !== "start" &&
+        !window.confirm("이 작업은 집 회선을 사용합니다. 같은 회선으로 계속할까요?")) return;
     lock.current = true;
     setError(""); setBusy(true); setPending(request);
     const clear = () => {
@@ -116,9 +129,13 @@ export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
 
   function start(allStores: boolean) {
     if (!canStart || (allStores && !allowAll) || !validDate(date) || date > koreaTodayDateInput()) return;
-    if (allStores && !window.confirm(date + " 결제 건을 모든 활성 스토어에서 동기화할까요?")) return;
+    if (useHome && !homeAvailable) return;
+    if ((allStores || useHome) && !window.confirm(date + " 결제 건을 " +
+        (allStores ? "모든 활성 스토어에서" : scope.store.name + "에서") +
+        (useHome ? " 집 회선으로" : "") + " 동기화할까요?")) return;
+    setUseHome(false);
     void submit({ action: "start", idempotencyKey: crypto.randomUUID(), date, allStores,
-      storeId: allStores ? null : scope.store.id });
+      storeId: allStores ? null : scope.store.id, ...(useHome ? { homeRoute: true } : {}) });
   }
 
   return <article className="panel">
@@ -127,6 +144,10 @@ export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
     </div>
     {canRun && <>
       <div className="ss-toolbar">
+        {homeAvailable && <label>
+          <input type="checkbox" checked={useHome} disabled={!canStart}
+            onChange={event => setUseHome(event.target.checked)} /> 해외에서 이번 동기화만 집 회선 사용
+        </label>}
         <label>동기화할 하루 (한국시간)
           <input type="date" className="input" value={date} max={koreaTodayDateInput()} onChange={e => setDate(e.target.value)} />
         </label>
@@ -136,6 +157,7 @@ export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
         {allowAll && <button className="button" disabled={!canStart || !validDate(date) || date > koreaTodayDateInput()}
           onClick={() => start(true)}>전체 스토어 동기화</button>}
       </div>
+      {useHome && homeAvailable && <p className="ss-notice">집 회선 연결에 실패하면 동기화를 중단합니다. 이 작업을 재개하거나 실패한 스토어를 재시도할 때도 집 회선을 사용합니다.</p>}
       <p className="muted">선택한 날짜에 결제된 주문만 갱신합니다. 목록 조회 기간은 그대로 유지됩니다.</p>
     </>}
     {busy && <p role="status">동기화 요청 접수 중…</p>}
@@ -143,12 +165,13 @@ export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
     {!busy && pending && canRun && <p className="ss-notice ss-warning">
       접수 확인이 필요한 작업이 있습니다. {pending.action === "start" && <>{pending.date} · {pending.allStores ? "모든 활성 스토어" :
         pending.storeId === scope.store.id ? scope.store.name : "다른 스토어"}</>}
-      {pending.action === "start" && pending.allStores && !allowAll ?
+      {pending.homeRoute && " · 집 회선"}
+      {(pending.action === "start" && pending.allStores && !allowAll) || (pending.homeRoute && !homeAvailable) ?
         <button className="button" onClick={() => {
           if (!window.confirm("최근 작업에서 처리 여부를 확인했나요? 접수 확인 알림만 지웁니다.")) return;
           try { sessionStorage.removeItem(storageKey); } catch { /* Storage may be disabled. */ }
           setPending(null);
-        }}>전체 동기화 사용 중지됨 · 확인 알림 닫기</button> :
+        }}>현재 재전송 불가 · 확인 알림 닫기</button> :
       <button className="button" onClick={() => { if (pending.action !== "start" || pending.storeId === scope.store.id || window.confirm("이전 요청을 그대로 전송합니다. 계속할까요?")) void submit(pending); }}>같은 요청으로 접수 확인</button>}
     </p>}
     {list.isError && <p role="alert" className="ss-warning">작업 상태를 확인할 수 없습니다. 마지막 확인 {kst(list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toISOString() : null)}</p>}
@@ -159,7 +182,7 @@ export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
             {batches.map(b => <option key={b.batchId} value={b.batchId}>{b.requestedRange.dateFrom} · {titles[b.status]} · {b.items.length}곳</option>)}
           </select>
         </label>
-        <strong role="status">{titles[batch.status]} · {batch.counts.succeeded + batch.counts.failed}/{batch.counts.target}곳 처리</strong>
+        <strong role="status">{titles[batch.status]} · {batch.counts.succeeded + batch.counts.failed}/{batch.counts.target}곳 처리{batch.homeRoute && " · 집 회선"}</strong>
       </div>
       {batch.items.map(item => <div key={item.storeId} className="ss-line">
         <span>{item.storeName} · {titles[item.status]}</span>
@@ -169,9 +192,9 @@ export function Sync({ scope, canRun }: { scope: Scope; canRun: boolean }) {
       </div>)}
       {canRun && !busy && !pending && list.isSuccess && <div className="ss-toolbar">
         {running && stalled && <button className="button" onClick={() => void submit({ action: "resume",
-          batchId: batch.batchId, idempotencyKey: crypto.randomUUID() })}>중단된 작업 재개</button>}
+          batchId: batch.batchId, homeRoute: batch.homeRoute, idempotencyKey: crypto.randomUUID() })}>중단된 작업 재개</button>}
         {!running && canStart && batch.counts.failed > 0 && <button className="button" onClick={() => void submit({
-          action: "retry-failed", batchId: batch.batchId, idempotencyKey: crypto.randomUUID()
+          action: "retry-failed", batchId: batch.batchId, homeRoute: batch.homeRoute, idempotencyKey: crypto.randomUUID()
         })}>실패한 스토어만 재시도</button>}
         {!running && canStart && batch.items.some(summaryWarning) && <button className="button" onClick={() => void submit({
           action: "retry-summary", batchId: batch.batchId, idempotencyKey: crypto.randomUUID()
