@@ -1,4 +1,6 @@
 BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
 CREATE TABLE "promotion_items" (
   "promotion_id" UUID NOT NULL REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE,
   "product_id" UUID NOT NULL REFERENCES "products"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
@@ -26,4 +28,31 @@ CREATE UNIQUE INDEX "promotion_one_active_number" ON "cafe24_product_rules" (("p
   WHERE "is_active" AND "match_target" = 'PROMOTION_NUMBER';
 CREATE UNIQUE INDEX "promotion_one_number_rule" ON "cafe24_product_rules" ("product_id")
   WHERE "match_target" = 'PROMOTION_NUMBER';
+-- The API and backup users are distinct from the owner on hosted installations.
+ALTER TABLE "promotion_items" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE "promotion_items" FROM PUBLIC;
+DO $promotion$
+DECLARE
+  role_name text;
+BEGIN
+  FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+      EXECUTE format('REVOKE ALL ON TABLE promotion_items FROM %I', role_name);
+    END IF;
+  END LOOP;
+  FOREACH role_name IN ARRAY ARRAY['meta_ads_stg_runtime', 'meta_ads_prod_runtime', 'phase08_runtime',
+                                   'meta_ads_prod_backup', 'meta_ads_stg_backup'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+      EXECUTE format('REVOKE ALL ON TABLE promotion_items FROM %I', role_name);
+      EXECUTE format('GRANT SELECT ON TABLE promotion_items TO %I', role_name);
+      EXECUTE format('CREATE POLICY %I ON promotion_items FOR SELECT TO %I USING (true)',
+        role_name || '_promotion_read', role_name);
+      IF role_name NOT IN ('meta_ads_prod_backup', 'meta_ads_stg_backup') THEN
+        EXECUTE format('GRANT INSERT ON TABLE promotion_items TO %I', role_name);
+        EXECUTE format('CREATE POLICY %I ON promotion_items FOR INSERT TO %I WITH CHECK (true)',
+          role_name || '_promotion_create', role_name);
+      END IF;
+    END IF;
+  END LOOP;
+END $promotion$;
 COMMIT;
