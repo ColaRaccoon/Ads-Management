@@ -28,7 +28,15 @@ function hydrate(model:string,row:any,only?:readonly string[]){if(!row||typeof r
  syncError('RECONCILIATION_FAILED');};
  return Object.fromEntries(fields.map(f=>[f.name,one(f,row[f.name])]));
 }
-export function decodeMetaDayPreload(rows:unknown){const r=(rows as any)?.[0];if(!Array.isArray(rows)||rows.length!==1||!r||r.oversized!==false||typeof r.payload!=='string'||Buffer.byteLength(r.payload)>META_PRELOAD_MAX_BYTES)syncError('RUN_LIMIT_EXCEEDED');let data:any;try{data=JSON.parse(r.payload);}catch{syncError('RECONCILIATION_FAILED');}if(!data||Array.isArray(data)||Object.keys(data).length!==META_PRELOAD_MODELS.length+1)syncError('RECONCILIATION_FAILED');const result=new Map<string,any[]>();for(const model of META_PRELOAD_MODELS){if(!Array.isArray(data[model]))syncError('RECONCILIATION_FAILED');if(data[model].length>50000)syncError('RUN_LIMIT_EXCEEDED');result.set(model,data[model].map((row:any)=>hydrate(model,row)));}const history=data[META_PRELOAD_HISTORY_MODEL];if(!Array.isArray(history))syncError('RECONCILIATION_FAILED');if(history.length+(result.get('metaAdsetDailyMetric')?.length??0)>50000)syncError('RUN_LIMIT_EXCEEDED');result.set(META_PRELOAD_HISTORY_MODEL,history.map((row:any)=>hydrate('metaAdsetDailyMetric',row,META_PRELOAD_POINTER_FIELDS)));return result;}
+// Keep the product relation out of the cache. Mapping only needs the component count.
+function decodePreloadRow(model: string, row: any) {
+ if (model !== 'productMatchRule') return hydrate(model, row);
+ if (!Number.isSafeInteger(row?.promotionItemCount) || row.promotionItemCount < 0)
+  syncError('RECONCILIATION_FAILED');
+ const {promotionItemCount, ...rule} = row;
+ return {...hydrate(model, rule), promotionItemCount};
+}
+export function decodeMetaDayPreload(rows:unknown){const r=(rows as any)?.[0];if(!Array.isArray(rows)||rows.length!==1||!r||r.oversized!==false||typeof r.payload!=='string'||Buffer.byteLength(r.payload)>META_PRELOAD_MAX_BYTES)syncError('RUN_LIMIT_EXCEEDED');let data:any;try{data=JSON.parse(r.payload);}catch{syncError('RECONCILIATION_FAILED');}if(!data||Array.isArray(data)||Object.keys(data).length!==META_PRELOAD_MODELS.length+1)syncError('RECONCILIATION_FAILED');const result=new Map<string,any[]>();for(const model of META_PRELOAD_MODELS){if(!Array.isArray(data[model]))syncError('RECONCILIATION_FAILED');if(data[model].length>50000)syncError('RUN_LIMIT_EXCEEDED');result.set(model,data[model].map((row:any)=>decodePreloadRow(model,row)));}const history=data[META_PRELOAD_HISTORY_MODEL];if(!Array.isArray(history))syncError('RECONCILIATION_FAILED');if(history.length+(result.get('metaAdsetDailyMetric')?.length??0)>50000)syncError('RUN_LIMIT_EXCEEDED');result.set(META_PRELOAD_HISTORY_MODEL,history.map((row:any)=>hydrate('metaAdsetDailyMetric',row,META_PRELOAD_POINTER_FIELDS)));return result;}
 export async function preloadMetaDay(tx:Prisma.TransactionClient,scope:{connectionId:string;metricDate:Date;ads:MetaApiAd[];adsets:MetaApiAdset[]}){
  const day=scope.metricDate.toISOString().slice(0,10),keyHash=(...p:string[])=>createHash('sha256').update(JSON.stringify(p.map(v=>v.trim()))).digest('hex');
  const arg={connectionId:scope.connectionId,day,adsets:[...new Set([...scope.adsets,...scope.ads].map(r=>r.adsetId))],campaigns:[...new Set([...scope.adsets,...scope.ads].map(r=>r.campaignId))],ads:[...new Set(scope.ads.map(r=>r.adId))],creativeKeys:[...new Set(scope.ads.map(r=>r.creative.creativeKey))],hashes:[...scope.ads.map(r=>keyHash(scope.connectionId,day,r.campaignId,r.adsetId,r.adId)),...scope.adsets.map(r=>keyHash(scope.connectionId,day,r.adsetId))]};
@@ -48,7 +56,12 @@ export async function preloadMetaDay(tx:Prisma.TransactionClient,scope:{connecti
  const ctes=[`scope AS (SELECT (body->>'connectionId')::uuid id,(body->>'day')::date AS metric_day,body FROM (SELECT $1::jsonb body) a)`,cte('day_ads','metaAdDailyMetric',filters.metaAdDailyMetric),cte('day_adsets','metaAdsetDailyMetric','t.connection_id=s.id AND t.metric_date=s.metric_day'),cte('selected_adsets','metaAdset',filters.metaAdset),cte('historical_adsets','metaAdsetDailyMetric','t.connection_id=s.id AND t.is_current AND t.metric_date<>s.metric_day AND t.meta_adset_id IN(SELECT id FROM selected_adsets)',META_PRELOAD_POINTER_FIELDS),cte('selected_ads','metaAd',filters.metaAd),cte('selected_creatives','creative',filters.creative)];
  const sources:Record<string,string>={metaAdDailyMetric:'day_ads',metaAdsetDailyMetric:'day_adsets',metaAdset:'selected_adsets',metaAd:'selected_ads',creative:'selected_creatives'};
  for(const model of META_PRELOAD_MODELS)if(!sources[model]){sources[model]='pre_'+model;ctes.push(cte(sources[model],model,filters[model]));}
- const pairs=[...META_PRELOAD_MODELS.map(model=>`'${model}',(SELECT coalesce(jsonb_agg(${jsonRow(model)}),'[]'::jsonb) FROM ${sources[model]} t)`),`'${META_PRELOAD_HISTORY_MODEL}',(SELECT coalesce(jsonb_agg(${jsonRow('metaAdsetDailyMetric',META_PRELOAD_POINTER_FIELDS)}),'[]'::jsonb) FROM historical_adsets t)`];
+ // Same relation as Product.promotionItems, scoped to active rules and products above.
+ const preloadRow = (model: string) => model === 'productMatchRule'
+  ? `${jsonRow(model)} || jsonb_build_object('promotionItemCount',
+      (SELECT count(*) FROM ${table('promotionItem')} pi WHERE pi.promotion_id=t.product_id))`
+  : jsonRow(model);
+ const pairs=[...META_PRELOAD_MODELS.map(model=>`'${model}',(SELECT coalesce(jsonb_agg(${preloadRow(model)}),'[]'::jsonb) FROM ${sources[model]} t)`),`'${META_PRELOAD_HISTORY_MODEL}',(SELECT coalesce(jsonb_agg(${jsonRow('metaAdsetDailyMetric',META_PRELOAD_POINTER_FIELDS)}),'[]'::jsonb) FROM historical_adsets t)`];
  const sql=`WITH ${ctes.join(',')}, envelope AS MATERIALIZED (SELECT jsonb_build_object(${pairs.join(',')})::text payload) SELECT octet_length(payload)>${META_PRELOAD_MAX_BYTES} AS oversized,CASE WHEN octet_length(payload)<=${META_PRELOAD_MAX_BYTES} THEN payload ELSE NULL END AS payload FROM envelope`;
  const serialized=JSON.stringify(arg);if(Buffer.byteLength(serialized)>META_PRELOAD_MAX_BYTES)syncError('RUN_LIMIT_EXCEEDED');
  return decodeMetaDayPreload(await tx.$queryRawUnsafe(sql,serialized));

@@ -2,6 +2,7 @@
  * No I/O survives the caller's transaction, and no CSV entry point uses this adapter. */
 import {Prisma} from '@prisma/client';
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import type {MetaApiAd,MetaApiAdset} from './canonical-api-writer.service';
 import {syncError} from './sync-contract';
 import {preloadMetaDay,META_PRELOAD_HISTORY_MODEL} from './meta-day-preload';
@@ -46,9 +47,23 @@ function complete(model:string,data:Row):Row {
 }
 export async function beginMetaDayBatch(tx:Prisma.TransactionClient,scope:{connectionId:string;metricDate:Date;ads:MetaApiAd[];adsets:MetaApiAdset[]}){
  const caches=await preloadMetaDay(tx,scope),created=new Map<string,Map<string,Row>>(),patches=new Map<string,Map<string,Row>>();
+ // Expose only the count selected by MappingsService.matchProduct. Plain reads stay scalar.
+ const counts = new Map<string, number>();
+ caches.set('productMatchRule', caches.get('productMatchRule')!.map(({promotionItemCount, ...rule}) => {
+  counts.set(rule.id, promotionItemCount);
+  return rule;
+ }));
+ const countInclude = {product:{select:{_count:{select:{promotionItems:true}}}}};
  const delegate=(model:string)=>{
   const rows=caches.get(model)!;
-  const findMany=async(args:Row={})=>{
+  const findMany=async(args:Row={}):Promise<Row[]>=>{
+   if (Object.hasOwn(args, 'include')) {
+    const {include, ...query} = args;
+    if (model !== 'productMatchRule' || Object.hasOwn(query, 'select') || !isDeepStrictEqual(include, countInclude))
+     syncError('RECONCILIATION_FAILED');
+    const rules = await findMany(query);
+    return rules.map(rule => ({...rule, product:{_count:{promotionItems:counts.get(rule.id)}}}));
+   }
    if(Object.keys(args).some(k=>!['where','select','orderBy','take'].includes(k)))syncError('RECONCILIATION_FAILED');
    // Historical rows deliberately contain no metric metadata. Only the exact
    // pointer-selection read may observe them; every version/write path stays day-scoped.
