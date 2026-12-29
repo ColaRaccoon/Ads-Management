@@ -14,6 +14,8 @@ expected.add('auth/machine-sync.guard.js');
 const [baseline, compiled, profile] = process.argv.slice(2);
 if (profile !== undefined && profile !== 'reporting') throw Error('Unknown patch profile');
 if (profile === 'reporting') {
+  // Only the two recommendations that link to the renamed menu may change.
+  expected.add('decisions/decisions.service.js');
   expected.add('daily-sync/connection-auth.service.js');
   expected.add('daily-sync/meta-connection-verifier.service.js');
   expected.add('daily-sync/scheduled-recovery.js');
@@ -200,6 +202,12 @@ async function visit(directory) {
     try { before = await readFile(join(baseline, name), 'utf8'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     checked++;
+    if (profile === 'reporting' && name === 'decisions/decisions.service.js') {
+      const approved = before?.replaceAll('\r\n', '\n')
+        .replace('Product Settings에서 원가 rule과 CPA rule을 입력하세요.', 'Meta 제품·매핑에서 원가와 CPA 기준을 입력하세요.')
+        .replace('Mappings 또는 Product Settings에서 기준을 보완하세요.', 'Meta 제품·매핑에서 매핑 규칙과 원가·CPA 기준을 확인하세요.');
+      if (next.replaceAll('\r\n', '\n') !== approved) throw Error(`Unreviewed C7 API change: ${name}`);
+    }
     if (next.replaceAll('\r\n', '\n') !== before?.replaceAll('\r\n', '\n')) {
       if (!expected.delete(name)) throw Error(`Unreviewed C7 API change: ${name}`);
       changed++;

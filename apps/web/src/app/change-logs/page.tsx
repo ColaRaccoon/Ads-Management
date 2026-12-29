@@ -242,7 +242,7 @@ export default function ChangeLogsPage() {
           ) : (
             <div className="creative-empty">
               <h2>선택된 제품이 없습니다.</h2>
-              <p className="muted">Product Settings에 등록된 제품이 표시됩니다.</p>
+              <p className="muted">Meta 제품·매핑에 등록된 제품이 표시됩니다.</p>
             </div>
           )}
         </section>

@@ -62,7 +62,7 @@ export class DecisionsService {
           decision: DecisionType.WATCH,
           severity: 2,
           reason: "제품 원가/CPA 기준이 설정되지 않아 판정을 보류합니다.",
-          recommendedAction: "Product Settings에서 원가 rule과 CPA rule을 입력하세요.",
+          recommendedAction: "Meta 제품·매핑에서 원가와 CPA 기준을 입력하세요.",
           metricsSnapshot: product as Prisma.InputJsonObject,
           ruleSnapshot: { ruleStatus: product.ruleStatus },
           createdBy: actorId
@@ -111,7 +111,7 @@ export class DecisionsService {
           decision: DecisionType.WATCH,
           severity: 2,
           reason: "광고세트의 제품 매칭 또는 기준 설정이 없어 판정을 보류합니다.",
-          recommendedAction: "Mappings 또는 Product Settings에서 기준을 보완하세요.",
+          recommendedAction: "Meta 제품·매핑에서 매핑 규칙과 원가·CPA 기준을 확인하세요.",
           metricsSnapshot: adset as Prisma.InputJsonObject,
           ruleSnapshot: { ruleStatus: adset.ruleStatus },
           createdBy: actorId

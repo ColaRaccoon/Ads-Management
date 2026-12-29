@@ -239,7 +239,7 @@ async function validateProduct(tx: Prisma.TransactionClient, productId: string) 
 }
 
 function productRequired() {
-  return new BadRequestException("Meta Product Settings에 등록된 활성 제품을 선택해 주세요.");
+  return new BadRequestException("Meta 제품·매핑에 등록된 활성 제품을 선택해 주세요.");
 }
 
 function invalidDate() {

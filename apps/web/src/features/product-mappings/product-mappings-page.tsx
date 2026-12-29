@@ -184,5 +184,5 @@ function Mappings() {
 }
 
 function LegacyLinks() {
-  return <div className="panel"><h2>기존 이름·비용 설정</h2><p>기존 화면의 이름 규칙·원가·비용 적용기간을 그대로 확인할 수 있습니다. 통합 규칙 이관은 별도 검토 대상입니다.</p><div className="toolbar"><Link className="button" href="/mappings">Meta 이름 규칙</Link><Link className="button" href="/settings/products">Meta 제품·비용</Link><Link className="button" href="/sales">Cafe24 이름·판매 비용</Link><Link className="button" href="/google/mappings">Google 이름·판매단위</Link><Link className="button" href="/coupang/mappings">쿠팡 이름 규칙</Link><Link className="button" href="/coupang/products">쿠팡 판매·비용</Link></div></div>;
+  return <div className="panel"><h2>기존 이름·비용 설정</h2><p>기존 화면의 이름 규칙·원가·비용 적용기간을 그대로 확인할 수 있습니다. 통합 규칙 이관은 별도 검토 대상입니다.</p><div className="toolbar"><Link className="button" href="/mappings">Meta 제품·매핑</Link><Link className="button" href="/sales">Cafe24 이름·판매 비용</Link><Link className="button" href="/google/mappings">Google 이름·판매단위</Link><Link className="button" href="/coupang/mappings">쿠팡 이름 규칙</Link><Link className="button" href="/coupang/products">쿠팡 판매·비용</Link></div></div>;
 }

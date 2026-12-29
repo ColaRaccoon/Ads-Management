@@ -1,25 +1,30 @@
 "use client";
 
-import { RefreshCw, Save, Trash2 } from "lucide-react";
+import { ChevronDown, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FormEvent, ReactNode } from "react";
+import type { ClipboardEvent, FormEvent } from "react";
 import { useState } from "react";
 import { apiDelete, apiGet, apiPatch, apiPost, rangeQuery } from "@/lib/api";
 import { koreaYesterdayDateInput } from "@/lib/korea-date";
 import { useRange } from "@/lib/use-range";
 import { DataTable } from "@/components/data-table";
 import { useCan } from "@/features/auth/use-auth";
-import { MetaMappingRuleForm, MetaMappingRules, type MetaMappingRule } from "@/components/meta-mapping-rules";
+import { MetaMappingRules, type MetaMappingRule } from "@/components/meta-mapping-rules";
+import { CouponSettings } from "./coupon-settings";
+import { Field } from "./field";
+import { ProductSettings, type ProductRow } from "./product-settings";
+import "./mappings.css";
 
 export default function MappingsPage() {
   const canManageMappings = useCan("mappings.manage");
   const range = useRange();
   const queryClient = useQueryClient();
+  const [selection, setSelection] = useState("");
   const unmatched = useQuery({
     queryKey: ["unmatched", range],
     queryFn: () => apiGet<Array<Record<string, any>>>(`/metrics/unmatched?${rangeQuery(range)}`)
   });
-  const products = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Array<Record<string, any>>>("/products") });
+  const products = useQuery({ queryKey: ["products"], queryFn: () => apiGet<ProductRow[]>("/products") });
   const rules = useQuery({ queryKey: ["product-rules"], queryFn: () => apiGet<MetaMappingRule[]>("/mappings/product-rules") });
   const cafe24Rules = useQuery({
     queryKey: ["cafe24-rules"],
@@ -49,58 +54,77 @@ export default function MappingsPage() {
     mutationFn: (id: string) => apiDelete(`/sales/cafe24/rules/${id}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["cafe24-rules"] })
   });
-  const manualProduct = useMutation({ mutationFn: (body: unknown) => apiPost("/mappings/product/manual", body) });
-  const manualStage = useMutation({ mutationFn: (body: unknown) => apiPost("/mappings/stage/manual", body) });
+  const refreshUnmatched = () => queryClient.invalidateQueries({ queryKey: ["unmatched"] });
+  const manualProduct = useMutation({ mutationFn: (body: unknown) => apiPost("/mappings/product/manual", body), onSuccess: refreshUnmatched });
+  const manualStage = useMutation({ mutationFn: (body: unknown) => apiPost("/mappings/stage/manual", body), onSuccess: refreshUnmatched });
   const rematch = useMutation({
     mutationFn: () => apiPost<{ scannedCount: number; rematchedCount: number; stillUnmatchedCount: number }>("/mappings/rematch", range),
     onSuccess: () => queryClient.invalidateQueries()
   });
 
+  const productList = products.data ?? [];
+  const selectedProduct = productList.find(product => product.id === selection);
+  const productId = selectedProduct?.id ?? "";
+  const cafeRules = (cafe24Rules.data ?? []).filter(rule => !productId || (rule.productId ?? rule.product?.id) === productId);
+  const ruleError = rules.error ?? createRule.error ?? updateRule.error ?? applyRule.error;
+  const manualError = manualProduct.error ?? manualStage.error;
+  const clearMappingStatus = () => {
+    createRule.reset();
+    updateRule.reset();
+    applyRule.reset();
+  };
+  const selectProduct = (id: string) => {
+    setSelection(id);
+    clearMappingStatus();
+    manualProduct.reset();
+    manualStage.reset();
+  };
+
   return (
-    <section className="page">
-      <div className="page-title">
-        <div>
-          <h1>매핑</h1>
-          <p>미매칭 광고세트와 제품/SC-CBO-ASC 수동 이력, 자동 매칭 규칙을 관리합니다.</p>
-        </div>
-        {canManageMappings ? (
-          <button className="button" type="button" onClick={() => rematch.mutate()} disabled={rematch.isPending}>
-            <RefreshCw size={16} />
-            {rematch.isPending ? "\uACC4\uC0B0 \uC911" : "\uC790\uB3D9\uB9E4\uD551\uACC4\uC0B0"}
-          </button>
-        ) : null}
-      </div>
-      {rematch.data ? (
-        <div className="warning-strip">
-          <span>{"\uC790\uB3D9\uB9E4\uD551 \uBC18\uC601"} {rematch.data.rematchedCount}{"\uAC74"}</span>
-          <span>{"\uD655\uC778 \uB300\uC0C1"} {rematch.data.scannedCount}{"\uAC74"}</span>
-          <span>{"\uBBF8\uB9E4\uD551 \uC720\uC9C0"} {rematch.data.stillUnmatchedCount}{"\uAC74"}</span>
-        </div>
-      ) : null}
-      {rematch.isError ? (
-        <div className="warning-strip"><span>{"\uC790\uB3D9\uB9E4\uD551 \uACC4\uC0B0 \uC2E4\uD328"}: {String(rematch.error.message)}</span></div>
-      ) : null}
-      {canManageMappings ? <div className="grid two">
-        <MetaMappingRuleForm products={(products.data ?? []) as Array<{ id: string; displayName: string }>}
-          busy={createRule.isPending} onSave={body => createRule.mutate(body)} />
-        <div className="panel">
-          <h2>수동 매핑</h2>
-          <ManualForm products={products.data ?? []} onProduct={(body) => manualProduct.mutate(body)} onStage={(body) => manualStage.mutate(body)} />
-        </div>
-      </div> : (
-        <div className="warning-strip"><span>읽기 전용 계정입니다. 매핑 규칙과 미매칭 결과는 계속 확인할 수 있습니다.</span></div>
-      )}
-      {rules.error || createRule.error || updateRule.error || applyRule.error ? <p className="warning-strip" role="alert">
-        {String((rules.error ?? createRule.error ?? updateRule.error ?? applyRule.error)?.message)}
-      </p> : null}
-      {updateRule.isSuccess || createRule.isSuccess ? <p role="status">메타 광고 규칙을 저장했습니다. 기존 광고에 반영하려면 선택 기간 다시 적용을 실행해 주세요.</p> : null}
-      {applyRule.data ? <p role="status">선택 기간 반영: 광고세트 {applyRule.data.changedAdsets}행, 광고 {applyRule.data.changedAds}행 변경 · 미매칭 광고 {applyRule.data.unmatchedAds}행</p> : null}
-      <MetaMappingRules rules={rules.data ?? []} products={(products.data ?? []) as Array<{ id: string; displayName: string }>}
-        canManage={canManageMappings} busy={updateRule.isPending || applyRule.isPending} from={range.from} to={range.to}
-        onUpdate={(id, body) => updateRule.mutate({ id, body })} onApply={id => applyRule.mutate(id)} />
-      <div className="panel" style={{ marginTop: 12 }}>
-        <h2>카페24 상품/옵션 매핑</h2>
+    <section className="page meta-products">
+      {products.error && <p className="warning-strip" role="alert">제품 목록 조회 실패 · {products.error.message}</p>}
+      <ProductSettings
+        products={productList}
+        loading={products.isLoading}
+        selectedProductId={productId}
+        onSelect={selectProduct}
+        metaRules={rules.data}
+        cafeRules={cafe24Rules.data}
+      />
+      <MetaMappingRules
+        key={productId}
+        productId={productId}
+        rules={rules.data ?? []}
+        products={productList}
+        canManage={canManageMappings}
+        busy={createRule.isPending || updateRule.isPending || applyRule.isPending}
+        from={range.from}
+        to={range.to}
+        onCreate={(body, onSuccess) => {
+          clearMappingStatus();
+          createRule.mutate(body, { onSuccess });
+        }}
+        onUpdate={(id, body, onSuccess) => {
+          clearMappingStatus();
+          updateRule.mutate({ id, body }, { onSuccess });
+        }}
+        onApply={id => {
+          clearMappingStatus();
+          applyRule.mutate(id);
+        }}
+      >
+        {ruleError && <p className="warning-strip" role="alert">{ruleError.message}</p>}
+        {(updateRule.isSuccess || createRule.isSuccess) && <p role="status">규칙을 저장했습니다. 기존 광고는 아래에서 선택 기간 다시 적용을 실행하세요.</p>}
+        {applyRule.data && <p role="status">광고세트 {applyRule.data.changedAdsets}건 · 광고 {applyRule.data.changedAds}건 변경 · 미매칭 광고 {applyRule.data.unmatchedAds}건</p>}
+      </MetaMappingRules>
+      <details className="panel mp-fold">
+        <summary>
+          <ChevronDown size={16} />카페24 상품·옵션 매핑 <span className="mp-count">{cafeRules.length}</span>
+          {selectedProduct && <span className="mp-scope" title={productLabel(selectedProduct)}>{productLabel(selectedProduct)}</span>}
+        </summary>
         <Cafe24MappingRules
+          key={productId}
+          productId={productId}
           canManage={canManageMappings}
           error={cafe24Rules.error ?? createCafe24Rule.error ?? updateCafe24Rule.error ?? deleteCafe24Rule.error}
           isLoading={cafe24Rules.isLoading}
@@ -108,12 +132,31 @@ export default function MappingsPage() {
           onCreate={(body) => createCafe24Rule.mutate(body)}
           onDelete={(id) => deleteCafe24Rule.mutate(id)}
           onUpdate={(id, body) => updateCafe24Rule.mutate({ id, body })}
-          products={products.data ?? []}
-          rules={cafe24Rules.data ?? []}
+          products={productList}
+          rules={cafeRules}
         />
-      </div>
-      <div className="panel" style={{ marginTop: 12 }}>
-        <h2>미매칭 광고세트</h2>
+      </details>
+      <details className="panel mp-fold">
+        <summary><ChevronDown size={16} />수동 매핑 · 미매칭 광고세트 <span className="mp-count">{unmatched.data?.length ?? "–"}</span></summary>
+        <div className="mp-line">
+          <span className="muted">전체 제품 · {range.from} ~ {range.to}</span>
+          {canManageMappings && <button className="button" type="button" onClick={() => rematch.mutate()} disabled={rematch.isPending}>
+            <RefreshCw size={14} />{rematch.isPending ? "계산 중" : "자동 매핑 계산"}
+          </button>}
+        </div>
+        {rematch.data && <p role="status">총 {rematch.data.scannedCount}건 · 매핑 {rematch.data.rematchedCount}건 · 미매칭 {rematch.data.stillUnmatchedCount}건</p>}
+        {rematch.error && <p className="warning-strip" role="alert">{rematch.error.message}</p>}
+        {canManageMappings && <ManualForm
+          key={productId}
+          products={productList}
+          productId={productId}
+          busy={manualProduct.isPending || manualStage.isPending}
+          onProduct={body => manualProduct.mutate(body)}
+          onStage={body => manualStage.mutate(body)}
+        />}
+        {manualError && <p role="alert" className="warning-strip">{manualError.message}</p>}
+        {!manualError && (manualProduct.isSuccess || manualStage.isSuccess) && <p role="status">수동 지정을 저장했습니다.</p>}
+        {unmatched.error && <p className="warning-strip" role="alert">{unmatched.error.message}</p>}
         <DataTable rows={unmatched.data ?? []} columns={[
           { key: "date", header: "일자", render: (row) => String(row.metricDate).slice(0, 10) },
           { key: "adset", header: "광고세트", render: (row) => row.adsetName },
@@ -121,12 +164,21 @@ export default function MappingsPage() {
           { key: "stage", header: "단계", render: (row) => row.stage },
           { key: "spend", header: "광고비 USD", render: (row) => row.spendUsd }
         ]} />
-      </div>
+      </details>
+      <CouponSettings selectedProductId={productId} />
     </section>
   );
 }
 
-function ManualForm({ products, onProduct, onStage }: { products: Array<Record<string, any>>; onProduct: (body: unknown) => void; onStage: (body: unknown) => void }) {
+function ManualForm({ products, productId, busy, onProduct, onStage }: {
+  products: ProductRow[];
+  productId: string;
+  busy: boolean;
+  onProduct: (body: unknown) => void;
+  onStage: (body: unknown) => void;
+}) {
+  const [target, setTarget] = useState(productId);
+  const [stage, setStage] = useState("");
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -136,33 +188,34 @@ function ManualForm({ products, onProduct, onStage }: { products: Array<Record<s
       effectiveFrom: form.get("effectiveFrom"),
       applyCurrentMetrics: form.get("applyCurrentMetrics") === "on"
     };
-    const productId = form.get("productId");
-    const stage = form.get("stage");
-    if (productId) onProduct({ ...shared, productId });
+    if (target) onProduct({ ...shared, productId: target });
     if (stage) onStage({ ...shared, stage });
   };
   return (
-    <form className="form-grid" onSubmit={submit}>
-      <input className="input" name="adsetName" placeholder="광고세트 이름" required />
-      <input className="input" name="externalAdsetId" placeholder="Meta 광고세트 ID(선택)" />
-      <select className="select" name="productId">
-        <option value="">제품 미지정</option>
-        {products.map((product) => <option key={product.id} value={product.id}>{product.displayName}</option>)}
-      </select>
-      <select className="select" name="stage">
-        <option value="">단계 미지정</option>
-        <option>SC</option>
-        <option>CBO</option>
-        <option>ASC</option>
-      </select>
-      <input className="input" defaultValue={koreaYesterdayDateInput()} name="effectiveFrom" type="date" required />
-      <label className="toolbar"><input name="applyCurrentMetrics" type="checkbox" /> 과거 current metric 일괄 재매칭</label>
-      <button className="button primary" type="submit"><Save size={16} />수동 지정</button>
+    <form className="mp-manual" onSubmit={submit}>
+      <Field label="광고세트 이름"><input className="input" name="adsetName" required /></Field>
+      <Field label="Meta 광고세트 ID"><input className="input" name="externalAdsetId" placeholder="선택" /></Field>
+      <Field label="제품">
+        <select className="select" name="productId" value={target} onChange={event => setTarget(event.target.value)}>
+          <option value="">제품 미지정</option>
+          {products.map(product => <option key={product.id} value={product.id}>{productLabel(product)}</option>)}
+        </select>
+      </Field>
+      <Field label="단계">
+        <select className="select" name="stage" value={stage} onChange={event => setStage(event.target.value)}>
+          <option value="">단계 미지정</option>
+          <option>SC</option><option>CBO</option><option>ASC</option>
+        </select>
+      </Field>
+      <Field label="적용 시작일"><input className="input" defaultValue={koreaYesterdayDateInput()} name="effectiveFrom" type="date" required /></Field>
+      <label className="mp-check"><input name="applyCurrentMetrics" type="checkbox" />과거 실적 재매칭</label>
+      <button className="button primary" type="submit" disabled={busy || (!stage && !target)}>수동 지정</button>
     </form>
   );
 }
 
 function Cafe24MappingRules({
+  productId,
   canManage,
   products,
   rules,
@@ -173,6 +226,7 @@ function Cafe24MappingRules({
   onUpdate,
   onDelete
 }: {
+  productId: string;
   canManage: boolean;
   products: Array<Record<string, any>>;
   rules: Array<Record<string, any>>;
@@ -190,105 +244,78 @@ function Cafe24MappingRules({
       {error ? <div className="warning-strip"><span>카페24 매핑 규칙 오류: {error.message}</span></div> : null}
       {canManage ? (
         <Cafe24RuleForm
+          productId={productId}
           isSaving={isSaving}
           onSubmit={(body) => onCreate(body)}
           products={products}
-          submitLabel="카페24 규칙 생성"
+          submitLabel="규칙 등록"
         />
       ) : (
         <div className="warning-strip"><span>읽기 전용입니다. 저장된 카페24 매핑 조건은 아래에서 확인할 수 있습니다.</span></div>
       )}
       <div className="rule-form-title">
-        <strong>제품별 저장된 카페24 규칙</strong>
+        <strong>저장된 규칙</strong>
         <span>{isLoading ? "규칙을 불러오는 중" : `비활성 포함 ${rules.length}개 규칙`}</span>
       </div>
       {groups.length === 0 && !isLoading ? <p className="muted">아직 카페24 상품/옵션 규칙이 없습니다.</p> : null}
       {groups.map((group) => (
         <div className="rule-editor" key={group.key}>
-          <div className="rule-form-title">
-            <strong>{group.label}</strong>
-            <span>
-              {group.rules.length}개 규칙. 포함 키워드는 해당 옵션 행을 이 제품으로 보내고, 제외 키워드는 이 규칙에서 빼냅니다.
-            </span>
-          </div>
-          {group.rules.map((rule) => canManage ? (
-              <Cafe24SavedRule
-                key={cafe24RuleFormKey(rule)}
-                isSaving={isSaving}
-                onDelete={() => onDelete(String(rule.id))}
-                onSubmit={(body) => onUpdate(String(rule.id), body)}
-                products={products}
-                rule={rule}
-                submitLabel="규칙 저장"
-              />
-            ) : (
-              <Cafe24ReadOnlyRule key={cafe24RuleFormKey(rule)} rule={rule} />
-            ))}
+          {!productId && <strong>{group.label} · {group.rules.length}개</strong>}
+          {group.rules.map(rule => (
+            <Cafe24SavedRule
+              key={cafe24RuleFormKey(rule)}
+              canManage={canManage}
+              isSaving={isSaving}
+              onDelete={() => onDelete(String(rule.id))}
+              onSubmit={body => onUpdate(String(rule.id), body)}
+              products={products}
+              rule={rule}
+            />
+          ))}
         </div>
       ))}
     </div>
   );
 }
 
-function Cafe24ReadOnlyRule({ rule }: { rule: Record<string, any> }) {
-  const includeKeywords = listArray(rule.optionIncludeKeywords);
-  const excludeKeywords = listArray(rule.optionExcludeKeywords);
-  return (
-    <details className="rule-editor" style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-      <summary style={{ cursor: "pointer" }}>
-        <strong>{String(rule.displayName ?? productLabel(rule.product) ?? "카페24 규칙")}</strong>
-        <span className={rule.isActive === false ? "badge stop_candidate" : "badge scale"} style={{ marginLeft: 8 }}>
-          {rule.isActive === false ? "비활성" : "활성"}
-        </span>
-      </summary>
-      <Cafe24RuleConditions rule={rule} />
-      <p className="muted">우선순위 {rule.priority ?? 100} · 적용 {dateInputText(rule.validFrom) || "-"} ~ {dateInputText(rule.validTo) || "계속"}</p>
-      {rule.note ? <p>{String(rule.note)}</p> : null}
-    </details>
-  );
-}
-
 function Cafe24SavedRule({
-  products,
-  rule,
-  isSaving,
-  submitLabel,
-  onSubmit,
-  onDelete
+  products, rule, canManage, isSaving, onSubmit, onDelete
 }: {
   products: Array<Record<string, any>>;
   rule: Record<string, any>;
+  canManage: boolean;
   isSaving: boolean;
-  submitLabel: string;
   onSubmit: (body: unknown) => void;
   onDelete: () => void;
 }) {
-  const includeKeywords = listArray(rule.optionIncludeKeywords);
-  const excludeKeywords = listArray(rule.optionExcludeKeywords);
-  const title = String(rule.displayName ?? productLabel(rule.product) ?? "카페24 규칙");
-  const status = rule.isActive === false ? "비활성" : "활성";
-
+  const [opened, setOpened] = useState(false);
+  const title = String(rule.displayName || productLabel(rule.product) || "카페24 규칙");
+  const keywords = [
+    ["번호", rule.productNumbers], ["상품명", rule.productNameIncludeKeywords],
+    ["제외", rule.productNameExcludeKeywords], ["별칭", rule.productNameAliases],
+    ["옵션", rule.optionIncludeKeywords], ["옵션 제외", rule.optionExcludeKeywords]
+  ].flatMap(([label, values]) => {
+    const items = listArray(values);
+    return items.length ? [`${label} ${items.join(", ")}`] : [];
+  });
   return (
-    <details className="rule-editor" style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-      <summary style={{ cursor: "pointer", padding: "2px 0" }}>
-        <span className="toolbar" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-          <strong>{title}</strong>
-          <span className="toolbar">
-            <span className={rule.isActive === false ? "badge stop_candidate" : "badge scale"}>{status}</span>
-            <span className="muted">우선순위 {rule.priority ?? 100}</span>
-          </span>
-        </span>
-        <Cafe24RuleConditions rule={rule} />
+    <details className="mp-cafe-rule" onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+      <summary>
+        <ChevronDown size={15} /><strong title={title}>{title}</strong>
+        <span className={rule.isActive === false ? "badge keep" : "badge scale"}>{rule.isActive === false ? "비활성" : "활성"}</span>
+        <span className="muted">우선순위 {rule.priority ?? 100}</span>
+        <span className="mp-summary" title={keywords.join(" · ")}>{keywords.join(" · ") || "키워드 제한 없음"}</span>
       </summary>
-      <Cafe24RuleForm
-        isSaving={isSaving}
-        onDelete={onDelete}
-        onSubmit={onSubmit}
-        products={products}
-        rule={rule}
-        showKeywordSummary={false}
-        submitLabel={submitLabel}
-      />
+      {canManage ? opened && (
+        <Cafe24RuleForm isSaving={isSaving} onDelete={onDelete} onSubmit={onSubmit}
+          products={products} rule={rule} submitLabel="규칙 저장" />
+      ) : (
+        <div className="mp-conditions">
+          <span>{rule.matchTarget === "SEPARATE" ? "상품명 / 원본 옵션값 분리" : "기존 상품명 포함 옵션 문자열"} · {dateInputText(rule.validFrom) || "-"} ~ {dateInputText(rule.validTo) || "계속"}</span>
+          <span>{keywords.join(" · ")}</span>
+          {rule.note && <span>{String(rule.note)}</span>}
+        </div>
+      )}
     </details>
   );
 }
@@ -300,7 +327,7 @@ function Cafe24RuleForm({
   submitLabel,
   onSubmit,
   onDelete,
-  showKeywordSummary = true
+  productId
 }: {
   products: Array<Record<string, any>>;
   rule?: Record<string, any>;
@@ -308,10 +335,8 @@ function Cafe24RuleForm({
   submitLabel: string;
   onSubmit: (body: unknown) => void;
   onDelete?: () => void;
-  showKeywordSummary?: boolean;
+  productId?: string;
 }) {
-  const includeKeywords = listArray(rule?.optionIncludeKeywords);
-  const excludeKeywords = listArray(rule?.optionExcludeKeywords);
   const [matchTarget, setMatchTarget] = useState(String(rule?.matchTarget ?? (rule ? "LEGACY_COMBINED" : "SEPARATE")));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -325,24 +350,14 @@ function Cafe24RuleForm({
   };
 
   return (
-    <form className="rule-form" onSubmit={submit} style={rule ? { marginTop: 12, paddingTop: 12 } : undefined}>
-      <div className="rule-form-title">
-        <strong>{rule ? String(rule.displayName ?? productLabel(rule.product) ?? "카페24 규칙") : "새 카페24 상품/옵션 규칙"}</strong>
-        <span>
-          {rule
-            ? `우선순위 ${rule.priority ?? 100} / ${rule.isActive === false ? "비활성" : "활성"}`
-            : "카페24 상품번호, 상품명, 옵션 키워드로 제품을 매핑합니다."}
-        </span>
-      </div>
-      {rule && showKeywordSummary ? <Cafe24KeywordSummary excludeKeywords={excludeKeywords} includeKeywords={includeKeywords} /> : null}
-
-      <div className="rule-form-title">
-        <strong>상품 식별 조건</strong>
-        <span>상품명 조건과 옵션 조건을 모두 만족하는 주문 행을 연결합니다.</span>
+    <form className="mp-cafe" onSubmit={submit}>
+      <div className="mp-wide mp-line">
+        <strong>{rule ? "규칙 수정" : "새 규칙"}</strong>
+        <span className="muted">쉼표로 구분 · 포함 키워드는 모두 일치해야 하고 제외 키워드는 하나만 있어도 제외됩니다.</span>
       </div>
       <Field label="매핑 제품" help="이 카페24 규칙이 맞을 때 연결할 제품">
         <Cafe24ProductSelect
-          defaultValue={inputText(rule?.productId)}
+          defaultValue={inputText(rule?.productId ?? productId)}
           fallbackLabel={productLabel(rule?.product)}
           products={products}
           required
@@ -352,7 +367,7 @@ function Cafe24RuleForm({
         <input className="input" defaultValue={inputText(rule?.displayName)} name="displayName" placeholder="비우면 제품명 사용" />
       </Field>
       <Field label="카페24 상품번호" help="쉼표 또는 줄바꿈으로 구분">
-        <TextareaInput defaultValue={listText(rule?.productNumbers)} name="productNumbers" placeholder="12345, 67890" />
+        <KeywordInput defaultValue={listText(rule?.productNumbers)} name="productNumbers" placeholder="12345, 67890" />
       </Field>
       <Field label="매핑 방식" help="기존 규칙은 기존 검사 대상을 유지합니다. 분리 방식은 카페24 원본 옵션값이 있는 주문만 검사합니다.">
         <select className="select" name="matchTarget" value={matchTarget} onChange={(event) => setMatchTarget(event.target.value)}>
@@ -361,58 +376,20 @@ function Cafe24RuleForm({
         </select>
       </Field>
       <Field label="상품명 포함 키워드" help="상품명에 모든 키워드가 있어야 합니다. 쉼표 또는 줄바꿈으로 구분합니다.">
-        <TextareaInput defaultValue={listText(rule?.productNameIncludeKeywords)} name="productNameIncludeKeywords" placeholder="방한, 마스크" />
+        <KeywordInput defaultValue={listText(rule?.productNameIncludeKeywords)} name="productNameIncludeKeywords" placeholder="방한, 마스크" />
       </Field>
       <Field label="상품명 제외 키워드" help="상품명에 하나라도 있으면 제외합니다. 옵션값은 검사하지 않습니다.">
-        <TextareaInput defaultValue={listText(rule?.productNameExcludeKeywords)} name="productNameExcludeKeywords" placeholder="공동구매, 유튜브" />
+        <KeywordInput defaultValue={listText(rule?.productNameExcludeKeywords)} name="productNameExcludeKeywords" placeholder="공동구매, 유튜브" />
       </Field>
-      <Field label="상품명 별칭 (하나 이상 포함)" help={matchTarget === "SEPARATE" ? "입력하면 별칭 중 하나가 상품명에 있어야 합니다. 비워도 됩니다." : "기존 규칙: 상품명 또는 상품명 포함 옵션 문자열에서 검사합니다."}>
-        <TextareaInput defaultValue={listText(rule?.productNameAliases)} name="productNameAliases" placeholder="웨이브바, 슬라이드 매트" />
+      <Field label="상품명 별칭 (하나 이상)" help={matchTarget === "SEPARATE" ? "입력하면 별칭 중 하나가 상품명에 있어야 합니다. 비워도 됩니다." : "기존 규칙: 상품명 또는 상품명 포함 옵션 문자열에서 검사합니다."}>
+        <KeywordInput defaultValue={listText(rule?.productNameAliases)} name="productNameAliases" placeholder="웨이브바, 슬라이드 매트" />
       </Field>
-
-      <div className="rule-form-title">
-        <strong>옵션 키워드 조건</strong>
-        <span>{matchTarget === "SEPARATE" ? "카페24 원본 옵션값만 검사합니다. 상품명에 있는 단어는 영향을 주지 않습니다." : "기존 규칙: 상품명이 포함된 옵션 문자열을 검사합니다."} 포함은 모두, 제외는 하나라도 있으면 적용됩니다.</span>
-      </div>
       <Field label="옵션명 포함 키워드" help="옵션에 모든 키워드가 있어야 합니다. 여러 선택지를 넣으면 모두 포함해야 하므로 선택지별 규칙을 만드세요.">
-        <TextareaInput defaultValue={listText(rule?.optionIncludeKeywords)} name="optionIncludeKeywords" placeholder="+, 블랙, 2개" />
+        <KeywordInput defaultValue={listText(rule?.optionIncludeKeywords)} name="optionIncludeKeywords" placeholder="+, 블랙, 2개" />
       </Field>
       <Field label="옵션명 제외 키워드" help="옵션에 키워드가 하나라도 있으면 제외합니다.">
-        <TextareaInput defaultValue={listText(rule?.optionExcludeKeywords)} name="optionExcludeKeywords" placeholder="+, 샘플, 리필" />
+        <KeywordInput defaultValue={listText(rule?.optionExcludeKeywords)} name="optionExcludeKeywords" placeholder="+, 샘플, 리필" />
       </Field>
-
-      <div className="rule-form-title">
-        <strong>보고서 및 비용 우선 적용값</strong>
-        <span>입력한 값은 카페24 실제 성과 계산에서 제품 기본값보다 먼저 적용됩니다.</span>
-      </div>
-      <Field label="ROAS 그룹" help="선택 입력용 보고 그룹">
-        <input className="input" defaultValue={inputText(rule?.roasGroup)} name="roasGroup" placeholder="그룹명" />
-      </Field>
-      <Field label="광고비 기준 제품 (참고값)" help="저장용 참고값입니다. 메타 광고 연결은 위의 메타 광고 매핑 규칙에서 설정합니다.">
-        <Cafe24ProductSelect
-          defaultValue={inputText(rule?.adCostSourceProductId)}
-          fallbackLabel={productLabel(rule?.adCostSourceProduct)}
-          name="adCostSourceProductId"
-          products={products}
-        />
-      </Field>
-      <Field label="판매가 우선 적용값" help="선택 입력용 원화 판매가">
-        <AmountInput defaultValue={inputText(rule?.salePriceKrwOverride)} name="salePriceKrwOverride" />
-      </Field>
-      <Field label="상품 원가 우선 적용값" help="선택 입력용 원화 상품 원가">
-        <AmountInput defaultValue={inputText(rule?.productCostKrwOverride)} name="productCostKrwOverride" />
-      </Field>
-      <Field label="배송비 우선 적용값" help="선택 입력용 원화 배송비">
-        <AmountInput defaultValue={inputText(rule?.shippingKrwOverride)} name="shippingKrwOverride" />
-      </Field>
-      <Field label="기타 비용 우선 적용값" help="선택 입력용 원화 기타 비용">
-        <AmountInput defaultValue={inputText(rule?.extraCostKrwOverride)} name="extraCostKrwOverride" />
-      </Field>
-
-      <div className="rule-form-title">
-        <strong>적용 상태</strong>
-        <span>우선순위 숫자가 낮을수록 먼저 매칭됩니다. 비활성 규칙은 목록에는 보이지만 매칭에는 사용되지 않습니다.</span>
-      </div>
       <Field label="우선순위" help="낮은 숫자가 먼저 매칭됨">
         <input className="input" defaultValue={inputText(rule?.priority ?? 100)} inputMode="numeric" name="priority" type="number" />
       </Field>
@@ -428,10 +405,40 @@ function Cafe24RuleForm({
           활성
         </span>
       </Field>
-      <Field label="메모" help="선택 입력용 내부 메모">
-        <TextareaInput defaultValue={inputText(rule?.note)} name="note" placeholder="규칙 메모" />
-      </Field>
-      <div className="toolbar" style={{ alignSelf: "end" }}>
+      <Field label="메모"><input className="input" defaultValue={inputText(rule?.note)} name="note" placeholder="선택" /></Field>
+      <details className="mp-wide mp-overrides">
+        <summary><ChevronDown size={15} />보고서·비용 우선 적용값
+          {[rule?.roasGroup, rule?.adCostSourceProductId, rule?.salePriceKrwOverride, rule?.productCostKrwOverride,
+            rule?.shippingKrwOverride, rule?.extraCostKrwOverride].some(value => value != null && value !== "") &&
+            <span className="badge scale">설정됨</span>}
+        </summary>
+        <div className="mp-grid">
+          <Field label="ROAS 그룹" help="선택 입력용 보고 그룹">
+            <input className="input" defaultValue={inputText(rule?.roasGroup)} name="roasGroup" placeholder="그룹명" />
+          </Field>
+          <Field label="광고비 기준 제품 (참고값)" help="저장용 참고값입니다. 메타 광고 연결은 위의 메타 광고 매핑 규칙에서 설정합니다.">
+            <Cafe24ProductSelect
+              defaultValue={inputText(rule?.adCostSourceProductId)}
+              fallbackLabel={productLabel(rule?.adCostSourceProduct)}
+              name="adCostSourceProductId"
+              products={products}
+            />
+          </Field>
+          <Field label="판매가 우선 적용값" help="선택 입력용 원화 판매가">
+            <AmountInput defaultValue={inputText(rule?.salePriceKrwOverride)} name="salePriceKrwOverride" />
+          </Field>
+          <Field label="상품 원가 우선 적용값" help="선택 입력용 원화 상품 원가">
+            <AmountInput defaultValue={inputText(rule?.productCostKrwOverride)} name="productCostKrwOverride" />
+          </Field>
+          <Field label="배송비 우선 적용값" help="선택 입력용 원화 배송비">
+            <AmountInput defaultValue={inputText(rule?.shippingKrwOverride)} name="shippingKrwOverride" />
+          </Field>
+          <Field label="기타 비용 우선 적용값" help="선택 입력용 원화 기타 비용">
+            <AmountInput defaultValue={inputText(rule?.extraCostKrwOverride)} name="extraCostKrwOverride" />
+          </Field>
+        </div>
+      </details>
+      <div className="toolbar mp-wide">
         <button className="button primary" disabled={isSaving} type="submit"><Save size={16} />{submitLabel}</button>
         {onDelete ? (
           <button className="button danger" disabled={isSaving} onClick={deleteRule} type="button">
@@ -440,51 +447,6 @@ function Cafe24RuleForm({
         ) : null}
       </div>
     </form>
-  );
-}
-
-function Cafe24KeywordSummary({ includeKeywords, excludeKeywords }: { includeKeywords: string[]; excludeKeywords: string[] }) {
-  return (
-    <div className="rule-form-title">
-      <span>옵션 키워드 매핑 미리보기</span>
-      <Cafe24KeywordBadges excludeKeywords={excludeKeywords} includeKeywords={includeKeywords} />
-    </div>
-  );
-}
-
-function Cafe24RuleConditions({ rule }: { rule: Record<string, any> }) {
-  return <span style={{ display: "grid", gap: 4 }}>
-    <span className="muted">{rule.matchTarget === "SEPARATE" ? "상품명 / 원본 옵션값 분리" : "기존 상품명 포함 옵션 문자열"}</span>
-    <span>상품명</span>
-    <Cafe24KeywordBadges includeKeywords={listArray(rule.productNameIncludeKeywords)} excludeKeywords={listArray(rule.productNameExcludeKeywords)} />
-    {listArray(rule.productNameAliases).length ? <span className="muted">상품명 별칭 중 하나: {listArray(rule.productNameAliases).join(", ")}</span> : null}
-    <span>옵션명</span>
-    <Cafe24KeywordBadges includeKeywords={listArray(rule.optionIncludeKeywords)} excludeKeywords={listArray(rule.optionExcludeKeywords)} />
-  </span>;
-}
-
-function Cafe24KeywordBadges({ includeKeywords, excludeKeywords }: { includeKeywords: string[]; excludeKeywords: string[] }) {
-  return (
-    <span className="toolbar" style={{ flexWrap: "wrap" }}>
-      {includeKeywords.length > 0 ? (
-        includeKeywords.map((keyword) => (
-          <span className="badge scale" key={`include:${keyword}`} title="포함 키워드는 모두 있어야 합니다">
-            포함: {keyword}
-          </span>
-        ))
-      ) : (
-        <span className="badge keep">포함: 제한 없음</span>
-      )}
-      {excludeKeywords.length > 0 ? (
-        excludeKeywords.map((keyword) => (
-          <span className="badge stop_candidate" key={`exclude:${keyword}`} title="제외 키워드는 하나라도 있으면 제외됩니다">
-            발견 시 제외: {keyword}
-          </span>
-        ))
-      ) : (
-        <span className="badge keep">제외: 없음</span>
-      )}
-    </span>
   );
 }
 
@@ -513,16 +475,6 @@ function Cafe24ProductSelect({
   );
 }
 
-function Field({ label, help, children }: { label: string; help: string; children: ReactNode }) {
-  return (
-    <div className="field">
-      <span className="field-label">{label}</span>
-      {children}
-      <span className="field-help">{help}</span>
-    </div>
-  );
-}
-
 function AmountInput({ name, defaultValue }: { name: string; defaultValue?: string }) {
   return (
     <div className="input-with-unit">
@@ -535,13 +487,20 @@ function AmountInput({ name, defaultValue }: { name: string; defaultValue?: stri
         step="1"
         type="number"
       />
-      <span>KRW</span>
+      <span>원</span>
     </div>
   );
 }
 
-function TextareaInput({ name, defaultValue, placeholder }: { name: string; defaultValue?: string; placeholder?: string }) {
-  return <textarea className="textarea" defaultValue={defaultValue} name={name} placeholder={placeholder} style={{ width: "100%" }} />;
+function KeywordInput({ name, defaultValue, placeholder }: { name: string; defaultValue?: string; placeholder?: string }) {
+  const paste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const text = event.clipboardData.getData("text");
+    if (!/[\r\n]/.test(text)) return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    input.setRangeText(text.replace(/[\r\n]+/g, ", "), input.selectionStart ?? 0, input.selectionEnd ?? 0, "end");
+  };
+  return <input className="input" defaultValue={defaultValue} name={name} placeholder={placeholder} onPaste={paste} />;
 }
 
 function cafe24RuleGroups(rules: Array<Record<string, any>>, products: Array<Record<string, any>>) {
@@ -652,20 +611,7 @@ function dateInputText(value: unknown) {
 }
 
 function listText(value: unknown) {
-  return Array.isArray(value) ? value.map((item) => String(item)).join("\n") : inputText(value);
-}
-
-function matchTypeLabel(value: unknown) {
-  switch (String(value ?? "")) {
-    case "CONTAINS":
-      return "포함";
-    case "EXACT":
-      return "정확히 일치";
-    case "REGEX":
-      return "정규식";
-    default:
-      return inputText(value) || "-";
-  }
+  return listArray(value).join(", ");
 }
 
 function productLabel(product: Record<string, any> | null | undefined) {

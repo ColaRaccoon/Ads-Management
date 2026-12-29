@@ -35,6 +35,21 @@ const influencer = ['auth/role-permissions.js', 'domain/meta-conditional-metrics
   'influencers/influencer-matching.js', 'influencers/influencer-projector.js', 'influencers/influencer-worker.service.js',
   'influencers/influencer-records.service.js', 'influencers/influencer.controller.js', 'influencers/influencer.dto.js',
   'influencers/influencer.module.js'];
+const smartstore = [
+  'access.js', 'connection.js', 'domain/ad-mapping-engine.js',
+  'domain/ad-upload-budget.js', 'domain/ads.service.js', 'domain/audit-log.service.js',
+  'domain/campaign-mapping.service.js', 'domain/crypto.service.js', 'domain/database.service.js',
+  'domain/helpers.js', 'domain/index.js', 'domain/naver-commerce.service.js',
+  'domain/naver-request.js', 'domain/operation.service.js', 'domain/order-group-matcher.js',
+  'domain/order-mapping.service.js', 'domain/order-sync-batch.service.js', 'domain/order-sync.service.js',
+  'domain/profit-summary.service.js', 'domain/profit.service.js', 'domain/query-builders.js',
+  'domain/sales-unit-auto-mapper.js', 'domain/shared/ad-upload.js', 'domain/shared/index.js',
+  'domain/shared/normalization.js', 'domain/shared/profit.js', 'domain/shared/types.js',
+  'domain/signature-enrichment.js', 'domain/snapshot-scope.js', 'domain/store.service.js',
+  'mappings.controller.js', 'query.js', 'read-profits.js',
+  'runtime.js', 'smartstore.controller.js', 'smartstore.module.js',
+  'sync.service.js', 'uploads.controller.js', 'write-control.js'
+].map(name => `smartstore/${name}`);
 const unified = [
   'adapter-contract', 'adapter-contract.test', 'adapters/ad-reader', 'adapters/ad-reader.test', 'adapters/ad-source',
   'adapters/native-google-ad.test',
@@ -98,6 +113,14 @@ async function fixture(run, profile = 'reporting') {
       await put(compiled, name, 'reviewed influencer module\n');
     }
     if (profile === 'reporting') for (const name of unified) await put(compiled, name, 'reviewed unified module\n');
+    if (profile === 'reporting') {
+      for (const name of smartstore) await put(compiled, name, 'reviewed smartstore module\n');
+      await put(compiled, 'metrics/meta-provider-purchases.js', 'reviewed provider purchases\n');
+      await put(baseline, 'decisions/decisions.service.js',
+        'Product Settings에서 원가 rule과 CPA rule을 입력하세요.\r\nMappings 또는 Product Settings에서 기준을 보완하세요.');
+      await put(compiled, 'decisions/decisions.service.js',
+        'Meta 제품·매핑에서 원가와 CPA 기준을 입력하세요.\nMeta 제품·매핑에서 매핑 규칙과 원가·CPA 기준을 확인하세요.');
+    }
     if (profile === 'reporting') for (const name of [...metaMappings, ...reviewedCoupang]) {
       await put(baseline, name, 'old mapping module\n'); await put(compiled, name, 'reviewed editable mapping module\n');
     }
@@ -116,7 +139,7 @@ test('reporting accepts the complete reviewed Google, Cafe24 and unified patch a
   const result = verify(); assert.equal(result.status, 0, result.stderr);
   const proof = JSON.parse(result.stdout);
   assert.equal(proof.changed, existing.length + reporting.length + google.length + cafe24.length + influencer.length +
-    metaMappings.length + reviewedCoupang.length + unified.length);
+    metaMappings.length + reviewedCoupang.length + unified.length + smartstore.length + 2);
   for (const name of ['meta', 'cafe24', 'coupang', 'margin']) {
     assert.equal(proof.protectedUnchanged[name].files, 1);
     assert.match(proof.protectedUnchanged[name].sha256, /^[a-f0-9]{64}$/);
@@ -155,6 +178,14 @@ test('reviewed operating mappings modules cannot disappear in the combined relea
 test('another Google module cannot bypass the exact allowlist', () => fixture(async ({ compiled, put, verify }) => {
   await put(compiled, 'google/unreviewed-helper.js', 'unexpected');
   const result = verify(); assert.notEqual(result.status, 0); assert.match(result.stderr, /Unreviewed C7 API change: google\/unreviewed-helper.js/);
+}));
+
+test('decision logic changes remain blocked after the navigation rename', () => fixture(async ({ compiled, put, verify }) => {
+  await put(compiled, 'decisions/decisions.service.js',
+    'Meta 제품·매핑에서 원가와 CPA 기준을 입력하세요.\nMeta 제품·매핑에서 매핑 규칙과 원가·CPA 기준을 확인하세요.\nseverity = 0;');
+  const result = verify();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unreviewed C7 API change: decisions\/decisions.service.js/);
 }));
 
 test('Meta and Coupang calculation mutations remain blocked', async () => {

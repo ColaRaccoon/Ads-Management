@@ -17,3 +17,19 @@ test('edit payload preserves the concurrency version and nullable end date',()=>
  for(const label of ['연결 제품','광고 이름 패턴','적용 시작일','적용 종료일','활성'])assert.ok(html.includes(label));
  assert.ok(html.includes('value="케겔"'));assert.ok(html.includes('name="isActive"'));assert.ok(html.includes('checked=""'));
 });
+
+test('selecting a product scopes the list and the registration form to the same ID', () => {
+  const scoped = {
+    ...props,
+    productId: 'p',
+    rules: [rule, { ...rule, id: 'other', productId: 'q', pattern: '다른 규칙' }],
+    onCreate: () => {}
+  };
+  const html = renderToStaticMarkup(createElement(MetaMappingRules, { ...scoped, canManage: true }));
+  assert.match(html, /name="productId" value="p"/);
+  assert.match(html, /규칙 등록/);
+  assert.match(html, /케겔 규칙 수정/);
+  assert.doesNotMatch(html, /다른 규칙|연결 제품/);
+  const readonly = renderToStaticMarkup(createElement(MetaMappingRules, { ...scoped, canManage: false }));
+  assert.doesNotMatch(readonly, /<form|<button|다른 규칙/);
+});

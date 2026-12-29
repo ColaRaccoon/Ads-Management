@@ -37,7 +37,10 @@ test("manager page requires a preview before saving and retains legacy routes", 
   const html = render(true);
   assert.match(html, /disabled="">미리본 규칙 저장/);
   assert.match(html, /disabled="">제품 저장/);
-  for (const href of ["/mappings", "/settings/products", "/sales", "/google/mappings", "/coupang/products"]) assert.ok(html.includes(`href="${href}"`));
+  for (const href of ["/mappings", "/sales", "/google/mappings", "/coupang/products"]) assert.ok(html.includes(`href="${href}"`));
+  assert.ok(!html.includes('href="/settings/products"'));
+  const nav = visibleNavGroups(() => true).flatMap(g => g.items);
+  assert.deepEqual(nav.filter(item => ["/mappings", "/settings/products"].includes(item.href)).map(item => item.href), ["/mappings"]);
   assert.ok(visibleNavGroups(() => true).flatMap(g => g.items).some(i => i.href === "/products/mappings"));
 });
 test("disabled feature and permission responses have a recoverable page state", () => {

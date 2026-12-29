@@ -54,8 +54,7 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
       { href: "/ads", label: "Meta Ads", icon: Package, requiredPermission: "data.read" },
       { href: "/creative-trends", label: "Meta 소재 추이", icon: TrendingUp, requiredPermission: "data.read" },
       { href: "/daily-report", label: "Meta Daily Report", icon: ClipboardList, requiredPermission: "data.read" },
-      { href: "/mappings", label: "Meta Mappings", icon: Shuffle, requiredPermission: "data.read" },
-      { href: "/settings/products", label: "Meta Product Settings", icon: Settings, requiredPermission: "data.read" },
+      { href: "/mappings", label: "Meta 제품·매핑", icon: Shuffle, requiredPermission: "data.read" },
       { href: "/change-logs", label: "Meta Change Logs", icon: History, requiredPermission: "data.read" }
     ]
   },
@@ -119,7 +118,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <strong>Meta Ads Performance Hub</strong>
           <span>CSV performance operations</span>
         </div>
-        <nav className="nav">
+        {pathname === "/mappings" && (
+          <button className="button mp-menu" type="button" aria-controls="app-navigation"
+            aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
+            <Menu size={16} />{menuOpen ? "메뉴 닫기" : "전체 메뉴"}
+          </button>
+        )}
+        <nav className="nav" id="app-navigation">
           {visibleGroups.map((group) => (
             <div className="nav-group" key={group.label}>
               <span className="nav-group-label">{group.label}</span>
@@ -134,7 +139,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 );
                 return (
                   <Link key={item.href} className={active ? "active" : ""} href={item.href}
-                    onClick={onSmartstore ? () => setMenuOpen(false) : undefined}
+                    onClick={menuOpen ? () => setMenuOpen(false) : undefined}
                     onMouseEnter={prefetchData} onFocus={prefetchData} onNavigate={prefetchData}>
                     <Icon size={17} />
                     {item.label}

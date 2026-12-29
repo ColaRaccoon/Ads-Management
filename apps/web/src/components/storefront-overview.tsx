@@ -86,7 +86,7 @@ export function StorefrontOverview({ data }: { data: StorefrontSummary }) {
         { key: "date", header: "적용일", render: (row) => row.date },
         { key: "rate", header: "1 USD당 KRW", render: (row) => storefrontDecimal(row.rate) },
         { key: "source", header: "환율 기준일 / 출처", render: (row) => `${row.sourceDate} · ${row.provider === "PRODUCT_COST_RULE" ? "상품 원가 설정" : row.provider === "KOREA_EXIM" ? "한국수출입은행" : "기록된 환율 출처"}` },
-        { key: "scope", header: "적용 범위", render: (row) => row.productId ? <Link href="/settings/products" prefetch={false}>{row.productDisplayName ?? "상품별 원가 설정"} · {row.sourceDate} ~ {row.effectiveTo ?? "종료일 없음"}</Link> : "공통 환율" },
+        { key: "scope", header: "적용 범위", render: (row) => row.productId ? <Link href="/mappings" prefetch={false}>{row.productDisplayName ?? "상품별 원가 설정"} · {row.sourceDate} ~ {row.effectiveTo ?? "종료일 없음"}</Link> : "공통 환율" },
         { key: "fallback", header: "적용 방식", render: (row) => row.fallbackType === "LEGACY_PRODUCT_RULE" ? "기존 상품별 환율" : row.fallbackType === "NONE" || row.fallbackType === "EXACT" ? "해당일 환율" : "대체 기준일 환율 · 확인 필요" }
       ]} />
     </div>

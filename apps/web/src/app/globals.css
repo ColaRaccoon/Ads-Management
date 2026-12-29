@@ -1692,35 +1692,6 @@ tr.clickable-row:focus-visible td {
   padding: 12px;
 }
 
-.rule-readonly-value {
-  display: flex;
-  align-items: center;
-  min-height: 38px;
-  background: #f8fafb;
-  color: #344555;
-}
-
-.rule-history-preview {
-  grid-column: 1 / -1;
-  display: grid;
-  gap: 4px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #f8fafb;
-  padding: 12px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.rule-impact-current {
-  color: var(--green);
-}
-
-.rule-impact-warning {
-  color: #b54708;
-}
-
 .rule-history-sections {
   display: grid;
   gap: 18px;

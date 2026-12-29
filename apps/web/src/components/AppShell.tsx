@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Settings2,
   Sparkles,
-  SlidersHorizontal,
   Table2,
   UploadCloud
 } from "lucide-react";
@@ -27,8 +26,7 @@ const navGroups = [
       { href: "/campaigns", label: "Meta Campaigns", icon: Layers3 },
       { href: "/adsets", label: "Meta Adsets", icon: Table2 },
       { href: "/ads", label: "Meta Ads", icon: Sparkles },
-      { href: "/mappings", label: "Meta Mappings", icon: GitBranch },
-      { href: "/settings/products", label: "Meta Product Settings", icon: SlidersHorizontal },
+      { href: "/mappings", label: "Meta 제품·매핑", icon: GitBranch },
       { href: "/change-logs", label: "Meta Change Logs", icon: ClipboardList }
     ]
   },
