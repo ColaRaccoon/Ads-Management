@@ -50,6 +50,24 @@ test("Cafe24 set prices/costs match legacy calculation, while physical quantitie
   assert.equal(result.adSpends.length, 0); assert.equal(result.sourceControlTotals[0].difference, "0.000000");
 });
 
+test("Cafe24 promotions require the reserved number even if the source name is an exact match", () => {
+  const data = snapshot({ lines: [
+    line({ productNo: "009", productName: "두줄무릎보호대" }),
+    line({ id: "l2", orderLineKey: "order:2", productName: "러닝양말", productNo: "9" })
+  ] });
+  data.unitRules.push({ id: "promo", source: "LEGACY", from: "2026-10-26", to: null, productName: "러닝양말",
+    matchTarget: "PROMOTION_NUMBER", promotionNumber: "009",
+    unit: { saleUnitName: "세트", unitsPerSaleUnit: "1", quantityBasis: "SALE_UNIT_TOTAL",
+      salePrice: "28900", productCost: "11000", shippingCost: "3200", otherCost: "0" } });
+  const [matched, other] = normalizeCafe24Snapshot(request(), data).sales;
+  assert.equal(matched.name.canonicalProductName, "러닝양말");
+  assert.equal(matched.name.originalName, "두줄무릎보호대");
+  assert.equal(matched.costRuleRef, "promo");
+  assert.equal(matched.vatExpense, "2890.000000");
+  assert.equal(other.name.canonicalProductName, null);
+  assert.equal(other.costRuleRef, null);
+});
+
 test("Cafe24 product ID replacement and separate same-name orders preserve rules and both sales", () => {
   const result = normalizeCafe24Snapshot(request(), snapshot({ lines: [line(), line({ id: "l2", orderNo: "another", orderLineKey: "another:1", productNo: "new-id" })] }));
   assert.equal(result.sales.length, 2);

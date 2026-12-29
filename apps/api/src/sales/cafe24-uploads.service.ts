@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import {
   Cafe24OrderLine,
   ConflictPolicy,
@@ -589,6 +589,9 @@ export class Cafe24UploadsService {
 
   async createRule(body: Record<string, unknown>, actorId?: string) {
     const product = await this.assertProduct(requiredString(body.productId, "productId"));
+    if (product.promotionItems.length || body.matchTarget === "PROMOTION_NUMBER") {
+      throw new BadRequestException("프로모션에는 전용 상품번호 규칙 하나만 사용할 수 있습니다.");
+    }
     const adCostSourceProductId = optionalString(body.adCostSourceProductId);
     if (adCostSourceProductId) {
       await this.assertProduct(adCostSourceProductId);
@@ -634,9 +637,16 @@ export class Cafe24UploadsService {
 
   async updateRule(id: string, body: Record<string, unknown>, actorId?: string) {
     const before = await this.assertRule(id);
+    if (before.matchTarget === "PROMOTION_NUMBER") {
+      const numbers = body.productNumbers;
+      if (!before.isActive || Object.entries(body).some(([key, value]) => key !== "productNumbers" && value !== undefined) ||
+          !Array.isArray(numbers) || numbers.length !== 1 || typeof numbers[0] !== "string" || !/^[0-9]{1,64}$/.test(numbers[0])) {
+        throw new BadRequestException("프로모션에는 카페24 상품번호 한 개만 입력해 주세요.");
+      }
+    }
     const productId = optionalString(body.productId);
-    if (productId) {
-      await this.assertProduct(productId);
+    if (body.matchTarget === "PROMOTION_NUMBER" || (productId && (await this.assertProduct(productId)).promotionItems.length)) {
+      throw new BadRequestException("일반 규칙을 프로모션에 연결할 수 없습니다.");
     }
     const adCostSourceProductId =
       body.adCostSourceProductId === null ? null : optionalString(body.adCostSourceProductId);
@@ -683,11 +693,19 @@ export class Cafe24UploadsService {
         });
       }
       return updated;
+    }).catch(error => {
+      if (before.matchTarget === "PROMOTION_NUMBER" && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw new ConflictException("다른 프로모션에 이미 등록된 상품번호입니다.");
+      }
+      throw error;
     });
   }
 
   async deleteRule(id: string, actorId?: string) {
     const before = await this.assertRule(id);
+    if (before.matchTarget === "PROMOTION_NUMBER") {
+      throw new BadRequestException("프로모션 상품번호는 제품과 함께 비활성화해 주세요.");
+    }
     const lineCount = await this.prisma.cafe24OrderLine.count({ where: { cafe24ProductRuleId: id } });
     return this.prisma.$transaction(async (tx) => {
       const mode = lineCount > 0 ? "deactivated" : "deleted";
@@ -792,7 +810,7 @@ export class Cafe24UploadsService {
   }
 
   private async assertProduct(id: string) {
-    const product = await this.prisma.product.findUnique({ where: { id } });
+    const product = await this.prisma.product.findUnique({ where: { id }, include: { promotionItems: { select: { productId: true } } } });
     if (product && !product.isActive) {
       throw new BadRequestException({ code: "PRODUCT_INACTIVE", message: "Inactive products cannot be used for Cafe24 rules." });
     }

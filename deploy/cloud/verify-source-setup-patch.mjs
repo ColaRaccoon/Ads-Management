@@ -58,6 +58,7 @@ if (profile === 'reporting') {
     'daily-sync/cafe24-canonical-writer.service.js', 'daily-sync/cafe24-option-backfill.js',
     'daily-sync/cafe24-order-adapter.js', 'daily-sync/cafe24-rule-loader.js',
     'domain/cafe24-csv.js', 'domain/cafe24-matcher.js',
+    'products/dto/product-transport.dto.js', 'products/products.controller.js', 'products/promotion-costs.js', 'domain/matching.js',
     'sales/cafe24-uploads.service.js', 'sales/dto/sales-transport.dto.js']) expected.add(name);
   for (const name of ['daily-sync/canonical-api-writer.service.js', 'daily-sync/meta-mcp-ads.client.js',
     'daily-sync/meta-sync-runner.service.js', 'daily-sync/meta-failure-diagnostic.js',

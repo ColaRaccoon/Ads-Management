@@ -16,6 +16,7 @@ export type ProductRule = {
   matchType: MatchTypeValue;
   pattern: string;
   patternKey?: string | null;
+  isPromotionSet?: boolean;
   priority: number;
   validFrom?: string | null;
   validTo?: string | null;
@@ -47,7 +48,8 @@ export class AdsetProductMatcher {
 
     for (const rule of activeRules) {
       const pattern = rule.patternKey ?? AdsetNameNormalizer.toKey(rule.pattern);
-      if (matchesRule(nameKey, rule.matchType, pattern)) {
+      const setKeyword = rule.isPromotionSet && rule.matchType === "CONTAINS" && pattern.includes("+");
+      if (setKeyword ? matchesSetKeyword(nameKey, pattern) : matchesRule(nameKey, rule.matchType, pattern)) {
         return { productId: rule.productId, source: "RULE", matchRuleId: rule.id };
       }
     }
@@ -91,6 +93,27 @@ export class AdsetStageMatcher {
 
 function hasStageToken(nameKey: string, token: "asc" | "cbo" | "sc"): boolean {
   return new RegExp(`(^|[\\s_-])${token}($|[\\s_-])`, "i").test(nameKey);
+}
+
+// A set must appear as one plus-separated phrase. Never combine isolated hits from ad, ad set and campaign.
+function matchesSetKeyword(name: string, pattern: string) {
+  const terms = pattern.split("+").map(term => term.trim());
+  if (terms.some(term => !term)) return name.includes(pattern);
+  const parts = name.split("+").map(part => part.trim());
+  for (let start = 0; start + terms.length <= parts.length; start++) {
+    const last = start + terms.length - 1;
+    const remaining = [...terms];
+    for (let i = start + 1; i < last; i++) {
+      const index = remaining.indexOf(parts[i]);
+      if (index < 0) break;
+      remaining.splice(index, 1);
+    }
+    if (remaining.length !== 2) continue;
+    const [a, b] = remaining;
+    if ((parts[start].endsWith(a) && parts[last].startsWith(b)) ||
+        (parts[start].endsWith(b) && parts[last].startsWith(a))) return true;
+  }
+  return false;
 }
 
 function matchesRule(nameKey: string, matchType: MatchTypeValue, pattern: string): boolean {

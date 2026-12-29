@@ -35,7 +35,9 @@ export class Cafe24ProductMatcher {
       .filter((rule) => isRuleEffective(rule, row.orderDate))
       .sort((a, b) => a.priority - b.priority || ruleLabel(a).localeCompare(ruleLabel(b)));
 
-    const matches = orderedRules.filter((rule) => matchesRule(row, rule));
+    const candidates = orderedRules.filter((rule) => matchesRule(row, rule));
+    const promotions = candidates.filter((rule) => rule.matchTarget === "PROMOTION_NUMBER");
+    const matches = promotions.length ? promotions : candidates;
     if (matches.length === 0) {
       return unmatched("NO_MATCH", []);
     }
@@ -59,6 +61,9 @@ export function matchesRule(
   rule: Cafe24RuleInput
 ) {
   const productNo = normalizeProductNo(row.productNo);
+  if (rule.matchTarget === "PROMOTION_NUMBER") {
+    return /^[0-9]{1,64}$/.test(productNo) && rule.productNumbers.length === 1 && rule.productNumbers[0] === productNo;
+  }
   const productName = normalizeCafe24Text(row.productName);
   const separate = rule.matchTarget === "SEPARATE";
   if (rule.matchTarget && !["SEPARATE", "LEGACY_COMBINED"].includes(rule.matchTarget)) return false;

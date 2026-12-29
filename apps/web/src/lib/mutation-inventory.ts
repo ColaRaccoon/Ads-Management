@@ -7,6 +7,7 @@ export type BusinessMutationInventoryEntry = {
   method: "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   permission: Permission;
+  additionalPermission?: Permission;
   readOnlyReplacement: string;
   active: boolean;
   evidence: string;
@@ -70,6 +71,7 @@ export const BUSINESS_MUTATION_INVENTORY: readonly BusinessMutationInventoryEntr
   categoryEntry("daily-category.deactivate", "category deactivate button", "DELETE", "/coupang/daily-report/categories/:id", "apiDelete<CoupangDailyReportCategory>("),
   categoryEntry("daily-category.reactivate", "category reactivate button", "PATCH", "/coupang/daily-report/categories/:id", "apiPatch<CoupangDailyReportCategory>("),
 
+  entry("product-settings.promotion-create", "app/mappings/product-settings.tsx", "promotion form", "POST", "/products/promotions", "products.manage", "프로모션 목록", "apiPost<ProductRow>(\"/products/promotions\"", "useCan(\"products.manage\")", "mappings.manage"),
   entry("product-settings.product-create", "app/mappings/product-settings.tsx", "product create form", "POST", "/products", "products.manage", "제품 목록", "apiPost<ProductRow>(\"/products\"", "useCan(\"products.manage\")"),
   entry("product-settings.product-delete", "app/mappings/product-settings.tsx", "product action column", "DELETE", "/products/:id", "products.manage", "action 열 없는 제품 목록", "apiDelete(`/products/${id}`", "useCan(\"products.manage\")"),
   entry("product-settings.cost-create", "app/mappings/product-settings.tsx", "cost snapshot form", "POST", "/products/:id/cost-rules", "products.manage", "현재 비용과 원가 이력", "apiPost(metaProductCostSnapshotPath(productId)", "useCan(\"products.manage\")"),
@@ -88,7 +90,8 @@ export const BUSINESS_MUTATION_INVENTORY: readonly BusinessMutationInventoryEntr
 
 export function visibleBusinessMutations(permissions: readonly Permission[]) {
   const granted = new Set(permissions);
-  return BUSINESS_MUTATION_INVENTORY.filter((item) => item.active && granted.has(item.permission));
+  return BUSINESS_MUTATION_INVENTORY.filter((item) => item.active && granted.has(item.permission) &&
+    (!item.additionalPermission || granted.has(item.additionalPermission)));
 }
 
 function entry(
@@ -100,9 +103,10 @@ function entry(
   permission: Permission,
   readOnlyReplacement: string,
   evidence: string,
-  gateEvidence: string
+  gateEvidence: string,
+  additionalPermission?: Permission
 ): BusinessMutationInventoryEntry {
-  return { id, source, surface, method, path, permission, readOnlyReplacement, active: true, evidence, gateSource: source, gateEvidence };
+  return { id, source, surface, method, path, permission, additionalPermission, readOnlyReplacement, active: true, evidence, gateSource: source, gateEvidence };
 }
 
 function categoryEntry(

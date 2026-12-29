@@ -720,6 +720,7 @@ export class MappingsService {
       tx.adsetProductHistory.findMany({ where: { metaAdsetId } }),
       tx.productMatchRule.findMany({
         where: { isActive: true, product: { is: { isActive: true } } },
+        include: { product: { select: { _count: { select: { promotionItems: true } } } } },
         orderBy: { priority: "asc" }
       })
     ]);
@@ -733,6 +734,7 @@ export class MappingsService {
       rules: rules.map((rule) => ({
         id: rule.id, productId: rule.productId, matchType: rule.matchType,
         pattern: rule.pattern, patternKey: rule.patternKey, priority: rule.priority,
+        isPromotionSet: rule.product?._count?.promotionItems > 1,
         validFrom: formatDateOnly(rule.validFrom),
         validTo: rule.validTo ? formatDateOnly(rule.validTo) : null,
         isActive: rule.isActive
@@ -776,6 +778,7 @@ export class MappingsService {
       client.adsetProductHistory.findMany({ where: { metaAdsetId } }),
       client.productMatchRule.findMany({
         where: { isActive: true, product: { is: { isActive: true } } },
+        include: { product: { select: { _count: { select: { promotionItems: true } } } } },
         orderBy: { priority: "asc" }
       })
     ]);
@@ -793,6 +796,7 @@ export class MappingsService {
         matchType: rule.matchType,
         pattern: rule.pattern,
         patternKey: rule.patternKey,
+        isPromotionSet: rule.product?._count?.promotionItems > 1,
         priority: rule.priority,
         validFrom: formatDateOnly(rule.validFrom),
         validTo: rule.validTo ? formatDateOnly(rule.validTo) : null,

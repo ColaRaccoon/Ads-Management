@@ -683,7 +683,22 @@ model SecurityAuditEvent {
   @@map("security_audit_events")
 }
 
+model PromotionItem {
+  promotionId String  @map("promotion_id") @db.Uuid
+  productId   String  @map("product_id") @db.Uuid
+  position    Int
+  promotion   Product @relation("Promotion", fields: [promotionId], references: [id], onDelete: Cascade)
+  product     Product @relation("Component", fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([promotionId, productId])
+  @@unique([promotionId, position])
+  @@index([productId])
+  @@map("promotion_items")
+}
+
 model Product {
+  promotionItems PromotionItem[] @relation("Promotion")
+  usedInPromotions PromotionItem[] @relation("Component")
   influencerCollaborations InfluencerCollaboration[]
   id              String                    @id @default(uuid()) @db.Uuid
   code            String                    @unique
@@ -715,6 +730,8 @@ model Product {
 }
 
 model ProductCostRule {
+  // Generated at a base-cost boundary, not an independent promotion price change.
+  isInherited        Boolean  @default(false) @map("is_inherited")
   id                 String   @id @default(uuid()) @db.Uuid
   productId          String   @map("product_id") @db.Uuid
   salePriceKrw       Decimal  @map("sale_price_krw") @db.Decimal(14, 2)

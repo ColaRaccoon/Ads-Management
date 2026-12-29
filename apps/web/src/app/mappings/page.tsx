@@ -119,7 +119,7 @@ export default function MappingsPage() {
       </MetaMappingRules>
       <details className="panel mp-fold">
         <summary>
-          <ChevronDown size={16} />카페24 상품·옵션 매핑 <span className="mp-count">{cafeRules.length}</span>
+          <ChevronDown size={16} />{selectedProduct?.promotionItems?.length ? "카페24 상품번호 매핑" : "카페24 상품·옵션 매핑"} <span className="mp-count">{cafeRules.length}</span>
           {selectedProduct && <span className="mp-scope" title={productLabel(selectedProduct)}>{productLabel(selectedProduct)}</span>}
         </summary>
         <Cafe24MappingRules
@@ -238,16 +238,18 @@ function Cafe24MappingRules({
   onDelete: (id: string) => void;
 }) {
   const groups = cafe24RuleGroups(rules, products);
+  const regularProducts = products.filter(row => !row.promotionItems?.length);
+  const numberOnly = products.some(row => row.id === productId && row.promotionItems?.length);
 
   return (
     <div className="rule-editor">
       {error ? <div className="warning-strip"><span>카페24 매핑 규칙 오류: {error.message}</span></div> : null}
-      {canManage ? (
+      {numberOnly ? null : canManage ? (
         <Cafe24RuleForm
           productId={productId}
           isSaving={isSaving}
           onSubmit={(body) => onCreate(body)}
-          products={products}
+          products={regularProducts}
           submitLabel="규칙 등록"
         />
       ) : (
@@ -268,7 +270,7 @@ function Cafe24MappingRules({
               isSaving={isSaving}
               onDelete={() => onDelete(String(rule.id))}
               onSubmit={body => onUpdate(String(rule.id), body)}
-              products={products}
+              products={regularProducts}
               rule={rule}
             />
           ))}
@@ -290,6 +292,23 @@ function Cafe24SavedRule({
 }) {
   const [opened, setOpened] = useState(false);
   const title = String(rule.displayName || productLabel(rule.product) || "카페24 규칙");
+  if (rule.matchTarget === "PROMOTION_NUMBER") {
+    const number = listArray(rule.productNumbers)[0] ?? "";
+    return (
+      <form className="mp-number" onSubmit={event => {
+        event.preventDefault();
+        const value = String(new FormData(event.currentTarget).get("number") ?? "");
+        if (canManage && rule.isActive && value !== number) onSubmit({ productNumbers: [value] });
+      }}>
+        <Field label="카페24 상품번호">
+          <input name="number" className="input" defaultValue={number} required inputMode="numeric"
+            pattern="[0-9]{1,64}" maxLength={64} disabled={!canManage || !rule.isActive || isSaving} />
+        </Field>
+        {canManage && rule.isActive && <button type="submit" className="button" disabled={isSaving}>번호 저장</button>}
+        <span className="muted">{title} · {rule.isActive ? `${dateInputText(rule.validFrom)}부터 이 번호만 매칭` : "비활성"}</span>
+      </form>
+    );
+  }
   const keywords = [
     ["번호", rule.productNumbers], ["상품명", rule.productNameIncludeKeywords],
     ["제외", rule.productNameExcludeKeywords], ["별칭", rule.productNameAliases],

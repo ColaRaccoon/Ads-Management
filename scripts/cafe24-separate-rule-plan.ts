@@ -2,7 +2,7 @@ import type {Cafe24RuleInput} from "../apps/api/src/domain/cafe24-matcher";
 
 /** Reviewed against the original Cafe24 product_name and option_value, never the display string. */
 export function separateRulePlan(rule:Cafe24RuleInput, productName:string){
- if(rule.matchTarget==="SEPARATE")return null;
+ if(rule.matchTarget==="SEPARATE" || rule.matchTarget==="PROMOTION_NUMBER")return null;
  let pi:string[]=[],px:string[]=[],oi:string[]=[],ox:string[]=[];
  const label=rule.displayName??"";
  switch(productName){

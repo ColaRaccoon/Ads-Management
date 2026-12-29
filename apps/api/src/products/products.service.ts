@@ -1,8 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma, SecurityAuditActorType, SecurityAuditResult } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { asDateOnly } from "../common/date-range";
 import { dateValuesDiffer, previousUtcDate } from "../domain/effective-rule";
+import { AdsetNameNormalizer } from "../domain/adset-name-normalizer";
+import { CreatePromotionDto } from "./dto/product-transport.dto";
+import { assertPromotionFields, promotionAmounts, syncPromotionCosts } from "./promotion-costs";
 import { formatDateOnly } from "../domain/date-number";
 import { UpdateCoupangManualPurchaseVendorFeeDto } from "./dto/update-coupang-manual-purchase-vendor-fee.dto";
 import { writeSecurityAudit } from "../security-audit/security-audit.types";
@@ -15,6 +18,7 @@ const PRODUCT_RULE_TRANSACTION_OPTIONS = {
   timeout: 60_000
 };
 
+const promotionItems = { select: { productId: true }, orderBy: { position: "asc" } } as const;
 const COST_SNAPSHOT_FIELDS = ["salePriceKrw", "productCostKrw", "shippingKrw", "extraCostKrw", "note"] as const;
 const COST_REQUIRED_FIRST_SNAPSHOT_FIELDS = ["salePriceKrw", "productCostKrw", "shippingKrw", "extraCostKrw"] as const;
 const CPA_SNAPSHOT_FIELDS = ["targetRatio", "watchRatio", "stopRatio", "note"] as const;
@@ -29,6 +33,7 @@ export class ProductsService {
       where: includeInactive ? undefined : { isActive: true },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
       include: {
+        promotionItems,
         costRules: { orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: 3 },
         cpaRules: { orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: 3 }
       }
@@ -48,7 +53,8 @@ export class ProductsService {
       cafe24OrderLineCount,
       cafe24ProductRuleCount,
       cafe24AdCostSourceRuleCount,
-      influencerCollaborationCount
+      influencerCollaborationCount,
+      promotionCount
     ] = await Promise.all([
       this.prisma.metaAdset.count({ where: { currentProductId: id } }),
       this.prisma.adsetProductHistory.count({ where: { productId: id } }),
@@ -60,7 +66,8 @@ export class ProductsService {
       this.prisma.cafe24OrderLine.count({ where: { productId: id } }),
       this.prisma.cafe24ProductRule.count({ where: { productId: id } }),
       this.prisma.cafe24ProductRule.count({ where: { adCostSourceProductId: id } }),
-      this.prisma.influencerCollaboration.count({ where: { productId: id } })
+      this.prisma.influencerCollaboration.count({ where: { productId: id } }),
+      this.prisma.promotionItem.count({ where: { productId: id } })
     ]);
     const hasOperationalData =
       currentAdsetCount +
@@ -73,12 +80,13 @@ export class ProductsService {
         cafe24OrderLineCount +
         cafe24ProductRuleCount +
         cafe24AdCostSourceRuleCount +
-        influencerCollaborationCount >
+        influencerCollaborationCount + promotionCount >
       0;
 
     if (hasOperationalData) {
       const deletedCode = `${product.code}__deleted__${Date.now()}`;
       const updated = await this.prisma.$transaction(async (tx) => {
+        await this.assertCanRemove(tx, product);
         await tx.productMatchRule.updateMany({ where: { productId: id }, data: { isActive: false } });
         await tx.cafe24ProductRule.updateMany({ where: { productId: id }, data: { isActive: false } });
         await tx.cafe24CouponRule.updateMany({ where: { productId: id }, data: { isActive: false } });
@@ -111,6 +119,7 @@ export class ProductsService {
     }
 
     const deleted = await this.prisma.$transaction(async (tx) => {
+      await this.assertCanRemove(tx, product);
       await tx.productMatchRule.deleteMany({ where: { productId: id } });
       await tx.cafe24ProductRule.deleteMany({ where: { productId: id } });
       await tx.cafe24CouponRule.deleteMany({ where: { productId: id } });
@@ -151,6 +160,77 @@ export class ProductsService {
     });
   }
 
+  private async assertCanRemove(tx: Prisma.TransactionClient, product: { id: string }) {
+    await this.lockProductRuleWrites(tx, "costs-and-promotions");
+    if (await tx.promotionItem.findFirst({ where: { productId: product.id, promotion: { isActive: true } } })) {
+      throw new BadRequestException("연결된 프로모션을 먼저 비활성화해 주세요.");
+    }
+  }
+
+  async createPromotion(body: CreatePromotionDto, actorId: string) {
+    const effectiveFrom = asDateOnly(body.effectiveFrom);
+    const name = requiredString(body.name, "name");
+    const code = requiredString(body.code, "code");
+    const salePriceKrw = decimal(body.salePriceKrw, "salePriceKrw");
+    const productIds = body.productIds.map(id => id.toLowerCase());
+    try {
+      return await this.prisma.$transaction(async tx => {
+        // A component can belong to many sets. Serialize price and component writes across shared sets.
+        await this.lockProductRuleWrites(tx, "costs-and-promotions");
+        const bases = await tx.product.findMany({
+          where: { id: { in: productIds }, isActive: true, promotionItems: { none: {} } },
+          select: { id: true, name: true, costRules: true }
+        });
+        if (!productIds.length || bases.length !== productIds.length) {
+          throw new BadRequestException("활성 상태의 일반 제품을 중복 없이 선택해 주세요.");
+        }
+        const items = productIds.map(id => bases.find(row => row.id === id)!);
+        for (const item of items) assertNoDuplicateEffectiveDates(item.costRules, "PRODUCT_COST_RULE_DUPLICATE_DATES");
+        const amounts = promotionAmounts(items.map(item => item.costRules), effectiveFrom, salePriceKrw);
+        const isSet = items.length > 1;
+        const pattern = body.metaKeyword?.trim() || (isSet ? items.map(item => item.name.trim()).join("+") : "");
+        if (pattern.length > 512) throw new BadRequestException("Meta 키워드를 512자 이내로 입력해 주세요.");
+        const patternKey = pattern ? AdsetNameNormalizer.toKey(pattern) : null;
+        if (isSet && patternKey) {
+          const active = await tx.productMatchRule.findMany({
+            where: { isActive: true, matchType: "CONTAINS", product: { isActive: true, promotionItems: { some: {} } },
+              OR: [{ validTo: null }, { validTo: { gte: effectiveFrom } }] }, select: { pattern: true }
+          });
+          if (active.some(rule => setKeywordKey(rule.pattern) === setKeywordKey(patternKey))) {
+            throw new ConflictException("이미 사용 중인 세트 키워드입니다. 구별할 수 있는 광고 키워드를 입력해 주세요.");
+          }
+        }
+        const product = await tx.product.create({
+          data: { code, name, displayName: name,
+            promotionItems: { create: productIds.map((productId, position) => ({ productId, position })) } },
+          include: { promotionItems }
+        });
+        await tx.productCostRule.create({ data: { productId: product.id, effectiveFrom, ...amounts } });
+        await syncPromotionCosts(tx, product.id, true);
+        const cafe24Rule = await tx.cafe24ProductRule.create({ data: {
+          productId: product.id, displayName: name, matchTarget: "PROMOTION_NUMBER",
+          productNumbers: [body.cafe24ProductNo], validFrom: effectiveFrom
+        } });
+        const metaRule = pattern ? await tx.productMatchRule.create({ data: {
+          productId: product.id, matchType: "CONTAINS", pattern, patternKey,
+          priority: isSet ? -items.length : 100, validFrom: effectiveFrom, createdBy: actorId
+        } }) : null;
+        await writeSecurityAudit(tx, {
+          actorUserId: actorId, actorType: SecurityAuditActorType.USER, action: "PRODUCT_PROMOTION_CREATED",
+          targetType: "PRODUCT", targetId: product.id, result: SecurityAuditResult.SUCCESS,
+          afterJson: { productIds, effectiveFrom: body.effectiveFrom, salePriceKrw: salePriceKrw.toString(),
+            cafe24RuleId: cafe24Rule.id, metaRuleId: metaRule?.id ?? null }
+        });
+        return product;
+      }, PRODUCT_RULE_TRANSACTION_OPTIONS);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw new ConflictException("이미 등록된 제품 코드 또는 프로모션 상품번호입니다.");
+      }
+      throw error;
+    }
+  }
+
   async updateProduct(id: string, body: Record<string, unknown>, actorId?: string) {
     const existing = await this.assertProduct(id);
     const data = {
@@ -161,8 +241,12 @@ export class ProductsService {
       sortOrder: body.sortOrder === undefined ? undefined : numberOrDefault(body.sortOrder, 100),
       isActive: body.isActive === undefined ? undefined : booleanValue(body.isActive, true)
     };
+    if (existing.promotionItems.length && data.isActive !== undefined && data.isActive !== existing.isActive) {
+      throw new BadRequestException("프로모션은 제품 삭제 메뉴에서 매핑과 함께 비활성화해 주세요.");
+    }
     if (data.isActive === false) {
       return this.prisma.$transaction(async (tx) => {
+        await this.assertCanRemove(tx, existing);
         await tx.cafe24CouponRule.updateMany({
           where: { productId: id },
           data: { isActive: false }
@@ -205,8 +289,10 @@ export class ProductsService {
     const effectiveFrom = asDateOnly(requiredString(body.effectiveFrom, "effectiveFrom"));
 
     return this.prisma.$transaction(async (tx) => {
-      await this.assertActiveProductWithClient(tx, productId);
-      await this.lockProductRuleWrites(tx, productId);
+      await this.lockProductRuleWrites(tx, "costs-and-promotions");
+      const product = await this.assertActiveProductWithClient(tx, productId);
+      const isPromotion = product.promotionItems.length > 0;
+      if (isPromotion) assertPromotionFields(body);
       const existingRules = await tx.productCostRule.findMany({
         where: { productId },
         orderBy: [{ effectiveFrom: "asc" }, { createdAt: "asc" }, { id: "asc" }]
@@ -214,6 +300,7 @@ export class ProductsService {
       assertNoDuplicateEffectiveDates(existingRules, "PRODUCT_COST_RULE_DUPLICATE_DATES");
       const sameDateRule = existingRules.find((rule) => sameDate(rule.effectiveFrom, effectiveFrom)) ?? null;
       const baseRule = sameDateRule ?? latestRuleAtOrBefore(existingRules, effectiveFrom);
+      if (!baseRule && isPromotion) throw new BadRequestException("프로모션 시작일 이전에는 판매가를 저장할 수 없습니다.");
       if (!baseRule) {
         assertRequiredFields(body, COST_REQUIRED_FIRST_SNAPSHOT_FIELDS, "PRODUCT_COST_RULE_BASE_REQUIRED");
       }
@@ -222,6 +309,7 @@ export class ProductsService {
         ? decimal(body.salePriceKrw, "salePriceKrw")
         : baseRule!.salePriceKrw;
       const snapshot = {
+        isInherited: false,
         salePriceKrw,
         vatKrw: hasProvidedField(body, "salePriceKrw") || !baseRule ? salePriceKrw.mul(0.1) : baseRule.vatKrw,
         productCostKrw: hasProvidedField(body, "productCostKrw")
@@ -242,6 +330,7 @@ export class ProductsService {
         ? await tx.productCostRule.update({ where: { id: sameDateRule.id }, data: snapshot })
         : await tx.productCostRule.create({ data: { productId, ...snapshot } });
       await this.normalizeCostRuleRanges(tx, productId);
+      await syncPromotionCosts(tx, productId, isPromotion);
       const result = await this.costRuleWriteResult(
         tx,
         productId,
@@ -278,8 +367,9 @@ export class ProductsService {
     );
 
     return this.prisma.$transaction(async (tx) => {
-      await this.assertProductWithClient(tx, productId);
-      await this.lockProductRuleWrites(tx, productId);
+      await this.lockProductRuleWrites(tx, "costs-and-promotions");
+      const product = await this.assertProductWithClient(tx, productId);
+      const isPromotion = product.promotionItems.length > 0;
       const existing = await tx.productCostRule.findUnique({ where: { id: ruleId } });
       if (!existing) {
         throw new NotFoundException({ code: "PRODUCT_COST_RULE_NOT_FOUND", message: "원가 규칙을 찾을 수 없습니다." });
@@ -294,6 +384,12 @@ export class ProductsService {
       const effectiveFrom = hasProvidedField(body, "effectiveFrom")
         ? asDateOnly(requiredString(body.effectiveFrom, "effectiveFrom"))
         : existing.effectiveFrom;
+      if (isPromotion) {
+        assertPromotionFields(body);
+        if (!product.isActive || existing.isInherited || !sameDate(effectiveFrom, existing.effectiveFrom)) {
+          throw new BadRequestException("활성 프로모션에서 직접 지정한 날짜의 판매가와 메모만 정정할 수 있습니다.");
+        }
+      }
       const collision = await tx.productCostRule.findFirst({
         where: { productId, effectiveFrom, NOT: { id: ruleId } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }]
@@ -320,6 +416,7 @@ export class ProductsService {
         }
       });
       await this.normalizeCostRuleRanges(tx, productId);
+      await syncPromotionCosts(tx, productId, isPromotion);
       const result = await this.costRuleWriteResult(tx, productId, ruleId, "CORRECTED");
       if (actorId) {
         await writeSecurityAudit(tx, {
@@ -535,7 +632,7 @@ export class ProductsService {
   }
 
   async assertProduct(id: string) {
-    const product = await this.prisma.product.findUnique({ where: { id } });
+    const product = await this.prisma.product.findUnique({ where: { id }, include: { promotionItems } });
     if (!product) {
       throw new NotFoundException({ code: "PRODUCT_NOT_FOUND", message: "제품을 찾을 수 없습니다." });
     }
@@ -543,7 +640,7 @@ export class ProductsService {
   }
 
   private async assertProductWithClient(client: Pick<Prisma.TransactionClient, "product">, id: string) {
-    const product = await client.product.findUnique({ where: { id } });
+    const product = await client.product.findUnique({ where: { id }, include: { promotionItems } });
     if (!product) {
       throw new NotFoundException({ code: "PRODUCT_NOT_FOUND", message: "제품을 찾을 수 없습니다." });
     }
@@ -647,6 +744,10 @@ export class ProductsService {
     });
     return latestRate?.rate ?? new Prisma.Decimal(0);
   }
+}
+
+function setKeywordKey(pattern: string) {
+  return AdsetNameNormalizer.toKey(pattern).split("+").map(term => term.trim()).sort().join("+");
 }
 
 function requiredString(value: unknown, field: string): string {

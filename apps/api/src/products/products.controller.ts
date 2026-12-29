@@ -5,6 +5,7 @@ import { AuthenticatedUser } from "../auth/auth.types";
 import { CurrentUser } from "../auth/route-decorators";
 import {
   CreateProductDto,
+  CreatePromotionDto,
   ProductListQueryDto,
   ProductParamDto,
   UpdateProductDto
@@ -24,6 +25,12 @@ export class ProductsController {
   @RequirePermissions("products.manage")
   create(@Body() body: CreateProductDto) {
     return this.productsService.createProduct(body);
+  }
+
+  @Post("promotions")
+  @RequirePermissions("products.manage", "mappings.manage")
+  createPromotion(@Body() body: CreatePromotionDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.productsService.createPromotion(body, actor.id);
   }
 
   @Patch(":id")

@@ -9,6 +9,7 @@ export type MetaProductEffectiveRule = {
 };
 
 export type MetaProductCostRule = MetaProductEffectiveRule & {
+  isInherited?: boolean;
   salePriceKrw: number | string;
   vatKrw: number | string;
   productCostKrw: number | string;

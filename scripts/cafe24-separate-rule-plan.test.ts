@@ -47,5 +47,6 @@ test("inactive and date controls remain intact; separate rules are left alone",(
  const r=plan("두줄무릎보호대","두줄무릎보호대 단품",{isActive:false,validFrom:"2026-06-01",validTo:"2026-07-31"});
  assert.equal(r.isActive,false);assert.equal(r.validFrom,"2026-06-01");assert.equal(r.validTo,"2026-07-31");
  assert.equal(separateRulePlan({...base,matchTarget:"SEPARATE"},"방한마스크"),null);
+ assert.equal(separateRulePlan({...base,matchTarget:"PROMOTION_NUMBER"},"세트 특가"),null);
  assert.throws(()=>separateRulePlan(base,"새 상품"),/UNREVIEWED_PRODUCT_RULE/);
 });

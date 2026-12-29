@@ -5,10 +5,10 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../common/prisma.service";
 import { createSourceReadContext, selectCurrentSourceRows } from "../../common/source-read-policy";
 import { hasCafe24CouponPaymentToken } from "../../domain/cafe24-coupon-matcher";
-import { normalizeCafe24Text } from "../../domain/cafe24-matcher";
+import { normalizeCafe24Text, normalizeProductNo } from "../../domain/cafe24-matcher";
 import { assertAdapterBatch, assertAdapterRequest } from "../adapter-contract";
 import { ExactDecimal as D, money, quantizeMoney } from "../domain/decimal";
-import { assertBusinessDate, normalizeProductName, resolveProductName, type NameRule } from "../domain/product-name-resolver";
+import { assertBusinessDate, nameInputHash, normalizeProductName, resolveProductName, type NameRule } from "../domain/product-name-resolver";
 import { calculateSaleUnitQuantities, validateSaleUnit, type SaleUnitDefinition } from "../domain/sale-unit-validation";
 import { UnifiedManagementRepository } from "../management.repository";
 import { readNativeStorefrontResults } from "../native-storefront-results";
@@ -32,6 +32,7 @@ export interface Cafe24UnitRule {
   id: string; productName: string; from: string; to: string | null; source: "UNIFIED" | "GOOGLE_SALE" | "LEGACY";
   unit: SaleUnitDefinition;
   nameAliases?: string[]; optionExclude?: string[];
+  promotionNumber?: string;
   matchTarget?: string; nameInclude?: string[]; nameExclude?: string[];
 }
 export interface Cafe24Snapshot {
@@ -95,8 +96,21 @@ export function normalizeCafe24Snapshot(request: AdapterRequest, snapshot: Cafe2
   const config = snapshot.configuration, rules = nameRules(config), units = [...unitsFor(request, config), ...snapshot.unitRules];
   const catalog = config.products.map(p => ({ canonicalName: p.canonicalName, active: p.active }));
   const context = byId(snapshot.contextLines ?? snapshot.lines);
-  const resolved = new Map(context.map(l => [l.id, resolveProductName({ originalName: l.productName, originalOption: l.optionValue ?? l.optionName,
-    nameField: "product_name", platform: "CAFE24", scopeKey: snapshot.scopeKey, businessDate: snapshot.date }, catalog, rules, request.nameRuleVersion)]));
+  const promotions = new Map(units.filter(u => u.matchTarget === "PROMOTION_NUMBER" && u.promotionNumber &&
+    u.from <= snapshot.date && (!u.to || snapshot.date <= u.to)).map(u => [u.promotionNumber, u]));
+  const reserved = new Set([...promotions.values()].map(u => normalizeProductName(u.productName)));
+  const regularCatalog = catalog.filter(p => !reserved.has(normalizeProductName(p.canonicalName)));
+  const resolved = new Map(context.map(l => {
+    const promotion = promotions.get(normalizeProductNo(l.productNo));
+    const input = { originalName: l.productName, originalOption: l.optionValue ?? l.optionName, nameField: "product_name",
+      platform: "CAFE24" as const, scopeKey: snapshot.scopeKey, businessDate: snapshot.date,
+      restorationPath: promotion ? `PROMOTION_NUMBER:${promotion.id}` : null };
+    if (!promotion) return [l.id, resolveProductName(input, regularCatalog, rules, request.nameRuleVersion)] as const;
+    // Only the reserved number can resolve to this promotion. Retain the unmodified source name as evidence.
+    const name = resolveProductName({ ...input, originalName: promotion.productName }, catalog, [], request.nameRuleVersion);
+    return [l.id, { ...name, originalName: input.originalName ?? "", normalizedName: normalizeProductName(input.originalName),
+      nameInputHash: nameInputHash(input, request.nameRuleVersion) }] as const;
+  }));
   const couponByLine = new Map<string, ReturnType<typeof cafe24OrderCoupon>>();
   const groups = new Map<string, Cafe24SelectedLine[]>();
   for (const l of context) {
@@ -126,6 +140,8 @@ export function normalizeCafe24Snapshot(request: AdapterRequest, snapshot: Cafe2
     if (name.matchStatus !== "MATCHED") issues.push(`NAME_${name.matchStatus}`);
     let candidates = name.canonicalProductName && name.matchStatus === "MATCHED" ?
       units.filter(u => unitMatches(u, name.canonicalProductName!, l, snapshot.date, name.saleUnitName)) : [];
+    const promotion = promotions.get(normalizeProductNo(l.productNo));
+    if (promotion) candidates = [promotion];
     let google = l.productName.includes("[유튜브]") ? candidates.filter(u => u.source === "GOOGLE_SALE") : [];
     if (google.some(u => u.unit.optionExact != null)) google = google.filter(u => u.unit.optionExact != null);
     const unified = candidates.filter(u => u.source === "UNIFIED");
@@ -314,7 +330,9 @@ export class Cafe24PerformanceAdapter implements SourceAdapter {
       legacy ? [] : tx.sourceCoverage.findMany({ where: { connectionId: scope, dataKind: "CAFE24_ORDER", metricDate: when }, orderBy: [{ connectionId: "asc" }, { dataKind: "asc" }, { metricDate: "asc" }], take: 2 }),
       tx.cafe24UploadBatch.findMany({ where: { status: { in: ["IMPORTED", "PARTIAL"] }, OR: [{ orderStart: null }, { orderEnd: null }, { orderStart: { lte: when }, orderEnd: { gte: when } }] },
         select: { id: true, rowCount: true, _count: { select: { rows: true } }, importedAt: true }, orderBy: { id: "asc" }, take: 10001 }),
-      tx.productCostRule.findMany({ where: { effectiveFrom: { lte: when }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: when } }] }, include: { product: { select: { displayName: true } } }, orderBy: { id: "asc" }, take: 10001 }),
+      tx.productCostRule.findMany({ where: { effectiveFrom: { lte: when }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: when } }] },
+        include: { product: { select: { displayName: true,
+          cafe24ProductRules: { where: { matchTarget: "PROMOTION_NUMBER" }, select: { id: true } } } } }, orderBy: { id: "asc" }, take: 10001 }),
       tx.cafe24ProductRule.findMany({ where: { isActive: true, validFrom: { lte: when }, OR: [{ validTo: null }, { validTo: { gte: when } }] }, include: { product: { select: { displayName: true } } }, orderBy: { id: "asc" }, take: 10001 }),
       legacy ? [] : tx.googlePerformanceMapping.findMany({ where: { kind: "SALE", connectionId: scope, startDate: { lte: when }, OR: [{ endDate: null }, { endDate: { gte: when } }] }, include: { product: { select: { displayName: true } } }, orderBy: { id: "asc" }, take: 10001 }),
       tx.cafe24CouponRule.findMany({ where: { isActive: true, validFrom: { lte: when }, OR: [{ validTo: null }, { validTo: { gte: when } }] }, include: { product: { select: { displayName: true } } }, orderBy: { id: "asc" }, take: 10001 })
@@ -335,14 +353,26 @@ export class Cafe24PerformanceAdapter implements SourceAdapter {
       complete = probe.length === 1;
     }
     const unitRules: Cafe24UnitRule[] = [];
-    // Projection only: external product IDs are never conditions for cost selection.
     const strings = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
-    const productNames = new Set(costs.map(c => c.product.displayName));
+    // A deactivated promotion must never turn into an unrestricted legacy name rule.
+    const ordinary = costs.filter(c => !c.product.cafe24ProductRules?.length);
+    for (const o of overrides.filter(rule => rule.matchTarget === "PROMOTION_NUMBER")) {
+      const c = costs.find(cost => cost.productId === o.productId);
+      const numbers = strings(o.productNumbers);
+      if (!c || numbers.length !== 1 || !/^[0-9]{1,64}$/.test(numbers[0])) continue;
+      unitRules.push({ id: `${c.id}:${o.id}`, productName: c.product.displayName, source: "LEGACY",
+        matchTarget: o.matchTarget, promotionNumber: numbers[0],
+        from: day(o.validFrom > c.effectiveFrom ? o.validFrom : c.effectiveFrom), to: c.effectiveTo ? day(c.effectiveTo) : null,
+        unit: { saleUnitName: o.displayName, quantityBasis: "SALE_UNIT_TOTAL", unitsPerSaleUnit: "1",
+          salePrice: c.salePriceKrw.toFixed(), productCost: c.productCostKrw.toFixed(),
+          shippingCost: c.shippingKrw.toFixed(), otherCost: c.extraCostKrw.toFixed() } });
+    }
+    const productNames = new Set(ordinary.map(c => c.product.displayName));
     for (const name of productNames) {
-      const effective = costs.filter(c => c.product.displayName === name);
+      const effective = ordinary.filter(c => c.product.displayName === name);
       const latestFrom = effective.reduce((latest, c) => c.effectiveFrom > latest ? c.effectiveFrom : latest, effective[0].effectiveFrom);
       for (const c of effective.filter(c => c.effectiveFrom.getTime() === latestFrom.getTime())) {
-        const matchedOverrides = overrides.filter(o => o.product.displayName === name);
+        const matchedOverrides = overrides.filter(o => o.matchTarget !== "PROMOTION_NUMBER" && o.product.displayName === name);
         const defs = matchedOverrides.length ? matchedOverrides : [null];
         for (const o of defs) unitRules.push({ id: o ? `${c.id}:${o.id}` : c.id, productName: name,
           from: o && o.validFrom > c.effectiveFrom ? day(o.validFrom) : day(c.effectiveFrom),

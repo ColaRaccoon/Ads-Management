@@ -1,4 +1,9 @@
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
+  IsUUID,
   IsBoolean,
   IsInt,
   IsOptional,
@@ -74,6 +79,40 @@ export class CreateProductDto {
   @IsOptionalUndefined()
   @IsBoolean()
   isActive?: boolean;
+}
+
+export class CreatePromotionDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(50)
+  @ArrayUnique((value: unknown) => String(value).toLowerCase())
+  @IsUUID("4", { each: true })
+  productIds!: string[];
+
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^[^\u0000-\u001f\u007f]+$/)
+  code!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  name!: string;
+
+  @IsFiniteNumeric({ min: 1, max: 999_999_999_999, integer: true })
+  salePriceKrw!: number | string;
+
+  @IsDateOnly()
+  effectiveFrom!: string;
+
+  @IsString()
+  @Matches(/^[0-9]{1,64}$/)
+  cafe24ProductNo!: string;
+
+  @IsOptionalUndefined()
+  @IsString()
+  @MaxLength(512)
+  metaKeyword?: string;
 }
 
 export class UpdateProductDto {
