@@ -238,7 +238,7 @@ export function ProductSettings({
       </div>
       <section className="panel mp-catalog">
         {promoting && canManageProducts && canManageMappings && !editing && (
-          <PromotionForm products={products} selectedId={selectedProductId} costs={costRules.isError ? undefined : costRules.data}
+          <PromotionForm products={products} costs={costRules.isError ? undefined : costRules.data}
             today={today} busy={busy || costRules.isFetching} onSave={body => createPromotion.mutate(body)}
             onCancel={() => { setPromoting(false); createPromotion.reset(); }} />
         )}
