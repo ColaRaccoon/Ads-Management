@@ -36,7 +36,8 @@ test('scheduled MCP reconciliation retries fresh reads twice, then requires acti
   const writer:any={publishMetaDay:async()=>{publishes++;throw error;}};
   const resolver:any={resolve:async()=>({token:'x'.repeat(50),credentialRef:ref,connectionId:id,accountId:'123',appId:'4474691502806219',authClass:'SYSTEM_USER',scopes:['ads_read','ads_mcp_management'],expiresAt,transport:'MCP',currencyCode:'USD',timeZone:'Asia/Seoul'})};
   await new MetaSyncRunnerService(prisma,foundation,client,writer,resolver).execute('run',c.trigger==='MANUAL'?undefined:{maxUnits:1,deadlineAt:Date.now()+65000});
-  assert.equal(failure.actionRequired,!c.retry,JSON.stringify(c));assert.equal(failure.code,c.code);
+  assert.equal(failure.actionRequired,!c.retry,JSON.stringify(c));
+  assert.equal(failure.code,c.stage==='META_PUBLISH'?'META_PUBLISH_FAILED':c.code);
   assert.equal(fetches,1);assert.equal(publishes,c.stage==='META_PUBLISH'?1:0);assert.equal(released,1);
   assert.equal(failure.metaEvidence.check.delta,'-1');assert.equal(failure.metaAttempt,c.attempts+1);
   assert.equal(failure.metaRetryDecision,c.retry?'RETRY_SCHEDULED':'ACTION_REQUIRED');

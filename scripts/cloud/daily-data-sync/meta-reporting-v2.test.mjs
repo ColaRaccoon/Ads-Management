@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { metaPurchaseWire, metaPurchaseCatalog } from './meta-day-batch.fixtures.mjs';
-import { metaMcpFields, validateMetaMcpCatalog } from '../../../apps/api/src/daily-sync/meta-mcp-wire-reader.ts';
+import { metaMcpFields, MetaMcpWireReader, validateMetaMcpCatalog } from '../../../apps/api/src/daily-sync/meta-mcp-wire-reader.ts';
 import { META_REPORTING_FIELDS, metaReportingFields } from '../../../apps/api/src/domain/meta-reporting-measurements.ts';
 import { createMetaMcpPurchaseResidualProof } from '../../../apps/api/src/daily-sync/meta-mcp-purchase.ts';
 import { normalizeMetaMcpPurchaseSnapshot } from '../../../apps/api/src/daily-sync/meta-mcp-ads.client.ts';
@@ -321,9 +321,13 @@ test('archived ads retain attributed purchases and spend when delivery is provab
 import {MetaMcpAdsClient} from '../../../apps/api/src/daily-sync/meta-mcp-ads.client.ts';
 import {aggregateMetaProviderPurchases} from '../../../apps/api/src/metrics/meta-provider-purchases.ts';
 import {Prisma} from '@prisma/client';
+function reportingSchema(catalog) {
+   const reporting = { server: catalog.server, reportingTool: { name: 'ads_get_ad_entities', annotations: { readOnlyHint: true, destructiveHint: false }, inputSchema: { properties: Object.fromEntries(['ad_account_id', 'fields', 'level', 'time_range', 'time_increment', 'object_state', 'include_additional_context', 'client_conversation_id', 'cursor', 'limit'].map(k => [k, { type: k === 'limit' ? 'integer' : 'string' }])) }, outputSchema: { properties: { ad_entities: { type: 'string' } } } } };
+   return reporting;
+}
 for(const field of ['amount_spent','omni_purchase','link_click','impressions','clicks','mixed'])test('complete Meta '+field+' mismatch publishes both original levels with warnings',async()=>{
  const {wire,catalog}=fixture('REPORTING_V4');
-   const reporting = { server: catalog.server, reportingTool: { name: 'ads_get_ad_entities', annotations: { readOnlyHint: true, destructiveHint: false }, inputSchema: { properties: Object.fromEntries(['ad_account_id', 'fields', 'level', 'time_range', 'time_increment', 'object_state', 'include_additional_context', 'client_conversation_id', 'cursor', 'limit'].map(k => [k, { type: k === 'limit' ? 'integer' : 'string' }])) }, outputSchema: { properties: { ad_entities: { type: 'string' } } } } };
+ const reporting = reportingSchema(catalog);
  const ad=wire.levels.ad[0];
  if(field==='amount_spent')ad.amount_spent.value='999.99';
  else if(field==='mixed'){
@@ -359,4 +363,133 @@ for(const field of ['amount_spent','omni_purchase','link_click','impressions','c
   day.ads[0].spendUsd='111.0000';await assert.rejects(writer.publishMetaDay(publish));
   wire.paginationComplete=false;await assert.rejects(reader.fetchDay(options));
  }finally{process.env=old}
+});
+
+// Exercise the provider response parser, durable receipt, and canonical publish
+// checks together. Only the HTTP transport and external storage are simulated.
+async function publishReportingDay(change) {
+  const {wire, catalog} = fixture('REPORTING_V4');
+  for (const row of Object.values(wire.levels).flat()) {
+    Object.assign(row, {link_click:'20', clicks:'30', frequency:'1.25', omni_purchase:'5'});
+    row.omni_purchase_values.value = '50';
+  }
+  change(wire.levels);
+  const request = async (_, options) => {
+    const {level} = JSON.parse(options.body).params.arguments;
+    const rows = wire.levels[level];
+    const structuredContent = {ad_entities:JSON.stringify(rows), summary:{total_count:rows.length}};
+    return Response.json({jsonrpc:'2.0', id:1, result:{structuredContent}});
+  };
+  const client = new MetaMcpAdsClient(catalog, reportingSchema(catalog),
+    new MetaMcpWireReader(request, response => response.json()));
+  const scope = {accountId:wire.accountId, day:wire.day, zone:'Asia/Seoul', currency:'USD', runId:'test'};
+  let receipt, saved;
+  const store = {put:async ({body,expectedHashSha256}) => {
+    assert.equal(saved,undefined);
+    saved = JSON.parse(gunzipSync(body));
+    return {size:body.length,hash:expectedHashSha256};
+  }};
+  const old = {...process.env};
+  try {
+    process.env.DAILY_SYNC_META_TRANSPORT='MCP';
+    process.env.DAILY_SYNC_META_MCP_USE_CASE='OWN_ACCOUNT_INTERNAL_REPORTING';
+    const day = await client.fetchDay({...scope, deadlineAt:Date.now()+60000, accessToken:'x'.repeat(48),
+      settings:{actionReportTime:'MCP_PROVIDER_DEFAULT_UNVERIFIED',attributionWindows:[]},
+      archiveMismatch:async raw => {receipt=await archiveMetaDay(store,raw,scope)}});
+    const writer = new CanonicalApiWriterService({}, {publishUnit:async p=>p},{},{},{});
+    const result = await writer.publishMetaDay({...day,runId:scope.runId,connectionId:'11111111-1111-4111-8111-111111111111',
+      metricDate:new Date(wire.day),expectedMetaTransport:'MCP',metaReceipt:receipt});
+    return {day,result,saved};
+  } finally { process.env = old; }
+}
+
+test('V4 missing delivery and purchase metrics survive equal, small and large differences at all levels', async () => {
+  for (const level of ['ad','adset','campaign','ad_account']) {
+    for (const field of ['impressions','clicks','reach','frequency','link_click','omni_purchase','omni_purchase_values']) {
+      for (const spend of ['10','9.99','20.01']) {
+        const {day,result,saved} = await publishReportingDay(levels => {
+          levels.ad[0].amount_spent.value = spend;
+          if (spend==='10') delete levels[level][0][field];
+          else levels[level][0][field] = null;
+        });
+        assert.equal(saved.levels[level][0][field],null);
+        assert.equal(day.ads[0].spendUsd,Number(spend).toFixed(4));
+        assert.equal(day.adsets[0].spendUsd,'10.0000');
+        assert.ok(result.metaReceipt.warnings.includes('META_MISSING_METRICS'));
+        assert.equal(day.ads[0].frequency,level==='ad' && field==='frequency' ? null : '1.250000');
+        assert.equal(day.ads[0].reach,level==='ad' && field==='reach' ? 0 : 80);
+        assert.equal(day.ads[0].purchaseCount,level==='ad' && field==='omni_purchase' ? 0 : 5);
+        assert.equal(day.ads[0].purchaseValueUsd,level==='ad' && field==='omni_purchase_values' ? '0.0000' : '50.0000');
+      }
+    }
+  }
+});
+
+test('V4 missing reach on a count retry and missing clicks with all-zero parents remain publishable', async () => {
+  for (const difference of [0,1,2]) {
+    const {day,result} = await publishReportingDay(levels => {
+      for (const row of Object.values(levels).flat()) row.clicks='0';
+      Object.assign(levels.ad[0],{reach:null,clicks:null,impressions:String(100-difference)});
+    });
+    assert.deepEqual(day.ads[0].currentMetadata.sourceContext.archivedMetrics.missing,['clicks','reach']);
+    assert.ok(result.metaReceipt.warnings.includes('META_MISSING_METRICS'));
+    assert.equal(day.ads[0].impressions,String(100-difference));
+  }
+});
+
+test('V4 warns about campaign-only and offsetting purchase values without changing amounts',async()=>{
+  const control = await publishReportingDay(()=>{});
+  assert.equal(control.result.metaValueDifference,false);
+  const campaign = await publishReportingDay(levels=>{levels.campaign[0].omni_purchase_values.value='51'});
+  assert.equal(campaign.result.metaValueDifference,true);
+  const offset = await publishReportingDay(({ad,adset,campaign,ad_account})=>{
+    ad.push({...structuredClone(ad[0]),id:'31',adset_id:'21'});
+    adset.push({...structuredClone(adset[0]),id:'21'});
+    ad[0].omni_purchase_values.value='49';
+    ad[1].omni_purchase_values.value='51';
+    for (const row of [campaign[0],ad_account[0]]) {
+      row.amount_spent.value='20';row.omni_purchase_values.value='100';
+      Object.assign(row,{omni_purchase:'10',impressions:'200',clicks:'60',link_click:'40'});
+    }
+  });
+  assert.equal(offset.result.metaValueDifference,true);
+  assert.deepEqual(offset.day.ads.map(row=>row.purchaseValueUsd),['49.0000','51.0000']);
+  assert.deepEqual(offset.day.adsets.map(row=>row.purchaseValueUsd),['50.0000','50.0000']);
+});
+
+test('a complete empty V4 day needs explicit zero spend and no other activity',async()=>{
+  const empty = levels => {
+    levels.ad=[];levels.adset=[];levels.campaign=[];
+    const account=levels.ad_account[0];
+    for(const field of ['link_click','impressions','reach','frequency','clicks','omni_purchase','omni_purchase_values'])
+      account[field]=null;
+    account.amount_spent.value='0';
+    return account;
+  };
+  const {result,saved}=await publishReportingDay(empty);
+  assert.equal(saved.levels.ad_account[0].frequency,null);
+  assert.ok(result.metaReceipt.warnings.includes('META_MISSING_METRICS'));
+  assert.deepEqual(result.slices.map(s=>s.fetchedCount),[0,0]);
+  await assert.rejects(publishReportingDay(levels=>{empty(levels).amount_spent.value='0.01'}));
+  await assert.rejects(publishReportingDay(levels=>{empty(levels).omni_purchase='1'}));
+  await assert.rejects(publishReportingDay(levels=>{levels.ad=[];levels.ad_account[0].frequency=null}));
+  await assert.rejects(publishReportingDay(levels=>{levels.adset=[];levels.ad[0].reach=null}));
+  await assert.rejects(publishReportingDay(levels=>{
+    levels.campaign[0].omni_purchase_values.unit='KRW';
+    levels.ad[0].reach=null;
+  }),{safeCode:'MONEY_INVALID'});
+});
+
+test('V4 missing metrics never excuse invalid spend, values, account, dates or duplicates',async()=>{
+  for (const [change,code] of [
+    [row=>delete row.amount_spent,'MONEY_INVALID'],
+    [row=>row.impressions='bad','METRIC_INVALID'],
+    [row=>row.omni_purchase_values.value='-1','MONEY_INVALID'],
+    [row=>row.account_id='111','ACCOUNT_SCOPE_MISMATCH'],
+    [row=>row.date_start='2026-01-02','DATE_MISMATCH'],
+    [(row,rows)=>rows.push(row),'DUPLICATE_ID']
+  ]) await assert.rejects(publishReportingDay(({ad})=>{
+    delete ad[0].frequency;
+    change(ad[0],ad);
+  }),{safeCode:code});
 });

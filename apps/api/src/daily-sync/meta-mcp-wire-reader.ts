@@ -104,16 +104,26 @@ function row(raw: unknown, level: MetaMcpLevel, accountId: string, day: string, 
   } else if (raw.account_id !== accountId && raw.account_id !== `act_${accountId}`) fail("ACCOUNT_SCOPE_MISMATCH");
   for (const field of metaMcpFields(profile)[level]) {
     try {
+    // V4 sometimes omits a requested metric entirely. Preserve it as unknown
+    // just like an explicit null. Spend, identity and malformed values stay strict.
+    if (profile === "REPORTING_V4" && !Object.hasOwn(raw, field) && field !== "amount_spent" &&
+        (CORE.includes(field) || META_MCP_PURCHASE_NAMES.includes(field))) {
+      out[field] = null;
+      continue;
+    }
     if (CORE.includes(field) && !Object.hasOwn(raw, field)) fail(field === "amount_spent" ? "MONEY_INVALID" : "METRIC_INVALID");
     const value = raw[field];
     if (META_MCP_PURCHASE_NAMES.includes(field)) {
       if (!Object.hasOwn(raw,field)) fail("METRIC_INVALID");
-      out[field]=value===null?null:field.endsWith("_values")?money(value):metric(value,true);
+      if (value === null) out[field] = null;
+      else if (field.endsWith("_values")) {
+        const amount = money(value);
+        if (profile === "REPORTING_V4" && amount.unit !== "USD") fail("MONEY_INVALID");
+        out[field] = amount;
+      } else out[field] = metric(value,true);
     } else if (Object.values(META_REPORTING_FIELDS).includes(field as typeof META_REPORTING_FIELDS[keyof typeof META_REPORTING_FIELDS])) {
       out[field] = value == null ? null : metric(value, field !== "outbound_clicks_ctr");
     } else if (field === "amount_spent") out[field] = money(value);
-    // Wire-only scalars retain explicit null; missing fields still fail.
-    // Canonical normalization independently requires verified numeric values.
     else if (CORE.includes(field) && value === null) out[field] = null;
     else if (CORE.includes(field)) out[field] = metric(value, field !== "frequency");
     else if (["id", "account_id", "campaign_id", "adset_id"].includes(field)) out[field] =

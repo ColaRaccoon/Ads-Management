@@ -12,6 +12,8 @@ import { metaReconciliationFailure } from "./meta-failure-diagnostic";
 
 export type MetaReceipt = { metricDigest?:string; differences?:string[]; warnings?:string[]; key: string; hash: string; rows: number; excluded: number; orphan?: NonNullable<ReturnType<typeof exactSpendOrphans>>["evidence"] };
 type Row = Record<string, unknown>;
+export const META_BASIC_METRICS = ["impressions","clicks","reach","frequency"] as const;
+export const META_ARCHIVED_METRICS = [...META_BASIC_METRICS,"link_click","omni_purchase","omni_purchase_values"] as const;
 
 function inactive(row: Row) {
   const zero = (value: unknown) => typeof value === "string" && /^0+(\.0+)?$/.test(value);
@@ -121,7 +123,7 @@ export async function readMetaReview(storage: FileStorage, key: string, runId: s
 // must have no remainder in the same adset, even during relaxed review.
 export function projectUndeliveredAds(wire: MetaMcpWireSnapshot) {
   if (wire.profile !== "REPORTING_V4") return wire;
-  const fields = ["impressions","clicks","reach","frequency"];
+  const fields = META_BASIC_METRICS;
   const eligible = new Set<unknown>();
   for (const parent of wire.levels.adset) {
     const children = wire.levels.ad.filter(row => row.adset_id === parent.id);
@@ -158,6 +160,10 @@ function wireMetricDigest(wire: MetaMcpWireSnapshot) {
 
 function metricDifferences(wire:MetaMcpWireSnapshot) {
   const warnings=new Set<string>();
+  if (Object.values(wire.levels).some(rows =>
+    rows.some(row => META_ARCHIVED_METRICS.some(field => row[field] === null)))) {
+    warnings.add("META_MISSING_METRICS");
+  }
   const metrics:Record<string,string>={
     amount_spent:"META_SPEND_MISMATCH",omni_purchase_values:"META_PURCHASE_VALUE_MISMATCH",
     omni_purchase:"META_PURCHASE_MISMATCH",impressions:"META_DELIVERY_MISMATCH",

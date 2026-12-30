@@ -94,6 +94,7 @@ export class CanonicalApiWriterService {
 
   async publishMetaDay(input: Omit<PublishHeader, "policyVersion"> & {
     metaReceipt?: import("./meta-review").MetaReceipt;
+    metaValueDifference?: boolean;
     adPolicyVersion: number; adsetPolicyVersion: number;
     expectedCredentialRef: string; expectedCredentialExpiresAt: Date;
     expectedMetaTransport?: "GRAPH" | "MCP";nullBasicParentProjection?:MetaMcpNullBasicProjection;
@@ -108,22 +109,23 @@ export class CanonicalApiWriterService {
     if (input.expectedMetaTransport === "MCP" && [...input.ads, ...input.adsets].some(row => row.actionReportTime !== "MCP_PROVIDER_DEFAULT_UNVERIFIED"))
       syncError("ATTRIBUTION_MISMATCH");
     const allRows=[...input.ads,...input.adsets];
-    const archived=allRows.some(row=>row.currentMetadata?.sourceContext?.archivedMetrics);
+    const archived=allRows.some(row=>row.currentMetadata?.sourceContext?.archivedMetrics) ||
+      (allRows.length === 0 && input.metaReceipt?.rows === 0);
     if(archived){
       const receipt=input.metaReceipt;
       if(input.expectedMetaTransport!=="MCP" || !receipt?.metricDigest ||
         receipt.key!==`meta-review/${input.runId}/${day}/${receipt.hash}.json.gz` ||
-        !input.ads.length || !input.adsets.length || receipt.rows!==allRows.length ||
+        (allRows.length > 0 && (!input.ads.length || !input.adsets.length)) || receipt.rows!==allRows.length ||
         allRows.some(row=>!row.currentMetadata?.sourceContext?.archivedMetrics) ||
         metricDigest(allRows.map(row=>[
           "adId" in row?"ad":"adset","adId" in row?row.adId:row.adsetId,row.adsetId,row.campaignId,
           row.spendUsd,row.impressions,row.clicksAll,row.inlineLinkClicks,row.reach,row.frequency,
           row.purchaseCount,row.purchaseValueUsd,row.currentMetadata?.sourceContext?.archivedMetrics?.rowHash
         ]))!==receipt.metricDigest) syncError("RECONCILIATION_FAILED");
-      input={...input,metaReceipt:{...receipt,excluded:0,orphan:undefined,warnings:[
+      input={...input,metaReceipt:{...receipt,excluded:0,orphan:undefined,warnings:[...new Set([
         "META_SOURCE_DIFFERENCE",...(receipt.differences??[]),
         ...(allRows.some(row=>row.currentMetadata?.sourceContext?.archivedMetrics?.missing.length)?["META_MISSING_METRICS"]:[])
-      ]}};
+      ])]}};
     }
     if(input.expectedMetaTransport==="MCP"&&[...input.ads,...input.adsets].some(row=>(!archived&&!row.currentMetadata?.sourceContext?.purchaseMeasurement)||row.purchaseCount==null||row.purchaseValueUsd==null))
       syncError("FIELD_UNSUPPORTED");
@@ -192,8 +194,8 @@ export class CanonicalApiWriterService {
       runId: input.runId, generation: input.generation, unitKey: day,
       metricDate: input.metricDate, checkpointValue: input.metaReceipt?.key ?? input.checkpointValue,
       metaReceipt:input.metaReceipt,
-      metaValueDifference:!!purchaseEvidence && [purchaseEvidence.adPurchaseValueUsd,purchaseEvidence.selectedAdsetPurchaseValueUsd]
-        .some(value=>!new Prisma.Decimal(value).eq(purchaseEvidence.accountPurchaseValueUsd)),
+      metaValueDifference:!!purchaseEvidence && (input.metaValueDifference === true || [purchaseEvidence.adPurchaseValueUsd,purchaseEvidence.selectedAdsetPurchaseValueUsd]
+        .some(value=>!new Prisma.Decimal(value).eq(purchaseEvidence.accountPurchaseValueUsd))),
       ...(spendEvidence?{metaSpendReconciliation:spendEvidence}:{}),
       ...(purchaseReconciliation?{metaPurchaseReconciliation:purchaseReconciliation}:{}),
       slices: [

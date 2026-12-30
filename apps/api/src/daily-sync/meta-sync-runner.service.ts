@@ -212,6 +212,7 @@ export class MetaSyncRunnerService {
           failureStage = "META_PUBLISH";
           await this.writer.publishMetaDay({ runId, connectionId: claim.connectionId,
             generation: claim.generation, metricDate, adPolicyVersion: adPolicy.version,
+            metaValueDifference:snapshot.metaValueDifference,
             metaReceipt:archive.receipt, adsetPolicyVersion: adsetPolicy.version, ads: snapshot.ads, adsets: snapshot.adsets,...(snapshot.nullBasicParentProjection?{nullBasicParentProjection:snapshot.nullBasicParentProjection}:{}),
             expectedCredentialRef: credential.credentialRef,
             expectedCredentialExpiresAt: credential.expiresAt,
@@ -232,8 +233,12 @@ export class MetaSyncRunnerService {
           const response = error instanceof HttpException ? error.getResponse() : null;
           const responseCode = response && typeof response === "object" && "code" in response
             ? response.code : null;
-          const code = failure ? safeSyncCode(failure.safeCode) :
-            responseCode ? safeSyncCode(responseCode) : "PROVIDER_UNAVAILABLE";
+          // Once normalization succeeded these failures concern the write or its
+          // integrity checks, not a disagreement between provider reports.
+          const cause = failure?.safeCode ?? responseCode;
+          const code = failureStage === "META_PUBLISH" &&
+            (cause === "RECONCILIATION_FAILED" || cause === "INVALID_CANONICAL_ROW")
+            ? "META_PUBLISH_FAILED" : safeSyncCode(cause);
           if (code === "LEASE_LOST") throw error;
           const diagnosticCode = safeMetaRuntimeFailureDiagnostic(error, failureStage);
           // Separate MCP hierarchy reads can temporarily disagree while Meta updates a day.
@@ -245,7 +250,7 @@ export class MetaSyncRunnerService {
           const reviewPending = !!archive.receipt && code === "RECONCILIATION_FAILED" && failureStage !== "META_PUBLISH";
           const actionRequired = !reviewPending && !retryReconciliation && ["PROVIDER_AUTH_REQUIRED", "FIELD_UNSUPPORTED", "ATTRIBUTION_MISMATCH",
             "ACCOUNT_SCOPE_MISMATCH", "CURRENCY_MISMATCH", "TIMEZONE_MISMATCH",
-            "SOURCE_SELECTION_REQUIRED", "RECONCILIATION_FAILED", "PROVIDER_VERSION_UNVERIFIED"].includes(code);
+            "SOURCE_SELECTION_REQUIRED", "RECONCILIATION_FAILED", "META_PUBLISH_FAILED", "PROVIDER_VERSION_UNVERIFIED"].includes(code);
           const metaEvidence = getMetaFailureEvidence(error);
           const retryDecision = reviewPending && !retryReconciliation ? "ACTION_REQUIRED" : retryReconciliation ? "RETRY_SCHEDULED" : actionRequired ? "ACTION_REQUIRED" : "EXISTING_PROVIDER_RETRY";
           this.logger.warn(JSON.stringify({event:"META_DAY_FAILED",runId,day:unit.unitKey,

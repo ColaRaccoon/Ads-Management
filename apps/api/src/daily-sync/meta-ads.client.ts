@@ -35,6 +35,7 @@ export type MetaDaySnapshot = {
   ads: MetaApiAd[]; adsets: MetaApiAdset[]; pageCount: number;nullBasicParentProjection?:MetaMcpNullBasicProjection;
   accountSpendUsd: string; currencyCode: string; timeZone: string;
   accountPurchaseCount?:number;accountPurchaseValueUsd?:string;
+  metaValueDifference?:boolean;
   requestId: string | null; settings: MetaReadSettings;
   transport?: "GRAPH" | "MCP"; protocolVersion?: "2025-06-18";
 };

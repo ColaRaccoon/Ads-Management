@@ -1,5 +1,5 @@
 import { archivedOrphan, withArchivedOrphans, countsDiffer, withArchivedCounts } from "./meta-count-review";
-import { exactSpendOrphans, projectInactiveOrphans, projectUndeliveredAds } from "./meta-review";
+import { exactSpendOrphans, META_ARCHIVED_METRICS, META_BASIC_METRICS, projectInactiveOrphans, projectUndeliveredAds } from "./meta-review";
 import { metaSpendWithinTolerance, metaSpendHierarchyEvidence } from "../domain/meta-spend-reconciliation";
 import { META_REPORTING_FIELDS, metaReportingFields, isReportingProfile, MetaReportingMeasurement } from "../domain/meta-reporting-measurements";
 import { markMetaFailureStage, metaReconciliationFailure, MetaReconciliationReason } from "./meta-failure-diagnostic";
@@ -13,7 +13,7 @@ import type { MetaApiAd, MetaApiAdset } from "./canonical-api-writer.service";
 import { MetaDayReader, MetaDayReadInput } from "./meta-day-reader";
 import type { MetaDaySnapshot } from "./meta-ads.client";
 import { boundedMetaMcpEnvelope } from "./meta-mcp-envelope";
-import { META_MCP_DAY_FIELDS, MetaMcpLevel, MetaMcpMoney, MetaMcpWireReader, MetaMcpWireSnapshot, validateMetaMcpCatalog, validateMetaMcpWireRow } from "./meta-mcp-wire-reader";
+import { META_MCP_DAY_FIELDS, META_MCP_PURCHASE_NAMES, MetaMcpLevel, MetaMcpMoney, MetaMcpWireReader, MetaMcpWireSnapshot, validateMetaMcpCatalog, validateMetaMcpWireRow } from "./meta-mcp-wire-reader";
 import { ProviderFailure } from "./bounded-request";
 import { parseIsoDate } from "./sync-contract";
 import { assertMetaOperatingGate } from "./meta-operating-gate";
@@ -194,7 +194,16 @@ export class MetaMcpAdsClient extends MetaDayReader {
     const raw=await this.reader.fetchDay({accountId:input.accountId,day:input.day,accessToken:input.accessToken,deadlineAt:input.deadlineAt,
       clientConversationId:this.catalog.client_conversation_id as string,catalog:this.catalog,reporting:this.reporting,allowUnverifiedIdentityCapture:true,profile:"REPORTING_V4"});
     const normalize = (wire: MetaMcpWireSnapshot) => {
-    assertMetaOperatingGate("MCP");selectMetaMcpDay(wire);
+    assertMetaOperatingGate("MCP");
+    const selected = selectMetaMcpDay(wire);
+    // Only a validated V4 capture can take the archive path. Check before
+    // numeric conversion on both passes, including a count-tolerant retry.
+    const levels = selected.wire.levels;
+    if (wire.profile === "REPORTING_V4" &&
+        [levels.ad, selected.selectedAdsets, levels.campaign, levels.ad_account].some(rows =>
+          rows.some(row => META_BASIC_METRICS.some(field => row[field] === null)))) {
+      fail("RECONCILIATION_FAILED", "NORMALIZATION_INVALID");
+    }
     const needsProof=metaMcpNeedsLinkProof(wire);
     if(Date.now()>input.deadlineAt)fail("DEADLINE_EXCEEDED");
     const proof=needsProof?createMetaMcpResidualProof(wire,this.catalog):undefined;
@@ -265,7 +274,9 @@ export function normalizeMetaMcpPurchaseSnapshot(input:unknown,bundle:MetaMcpPur
   const {sourceRevision:_revision,metadataObservedAt:_time,...semantic}=row;row.sourceRevision=hash({accountId:wire.accountId,day:wire.day,transport:"MCP",profile:wire.profile,row:semantic});
  };
  normalized.ads.forEach((row,i)=>attach(row,wire.levels.ad[i],true));normalized.adsets.forEach((row,i)=>attach(row,selection.selectedAdsets[i],false));
- return {...normalized,accountPurchaseCount:evidence.accountPurchaseCount,accountPurchaseValueUsd:evidence.accountPurchaseValueUsd,...(selection.selection.nullBasicParentProjection?{nullBasicParentProjection:selection.selection.nullBasicParentProjection}:{})};
+ // The checked per-parent proof also sees campaign-only and offsetting differences.
+ const metaValueDifference=proof.parentProof.some(parent=>parent.valueDifferenceUsd!=="0.0000");
+ return {...normalized,...(metaValueDifference?{metaValueDifference}:{}),accountPurchaseCount:evidence.accountPurchaseCount,accountPurchaseValueUsd:evidence.accountPurchaseValueUsd,...(selection.selection.nullBasicParentProjection?{nullBasicParentProjection:selection.selection.nullBasicParentProjection}:{})};
 }
 export function configuredMetaMcpClient(env:NodeJS.ProcessEnv=process.env):MetaMcpAdsClient {
   const read=(path:string|undefined):unknown=>{
@@ -300,16 +311,25 @@ function attachReporting(row:MetaApiAd|MetaApiAdset,raw:Json,isAd:boolean,wire:M
 // independent provider values, never distribute parent differences to ads.
 export function archivedMetaSnapshot(input:MetaMcpWireSnapshot):MetaDaySnapshot {
   const raw=validateMetaMcpCapture(input);
-  if(raw.profile!=="REPORTING_V4" || raw.moneyUnits.join()!=="USD" ||
-     !raw.levels.ad.length || !raw.levels.adset.length) fail("RECONCILIATION_FAILED","CAPTURE_INVALID");
+  if (raw.profile !== "REPORTING_V4" || raw.moneyUnits.join() !== "USD")
+    fail("RECONCILIATION_FAILED","CAPTURE_INVALID");
+  // An empty day can have null account metrics. Require an explicit zero
+  // spend and no reported activity at any level before publishing zero rows.
+  const account = raw.levels.ad_account[0];
+  const emptyDay = !raw.levels.ad.length && !raw.levels.adset.length && !raw.levels.campaign.length &&
+    spend(account) === "0.0000" && [...META_BASIC_METRICS,"link_click",...META_MCP_PURCHASE_NAMES].every(field => {
+      const value = account[field];
+      return value === null || new Prisma.Decimal((object(value) ? value.value : value) as string).isZero();
+    });
+  if (!emptyDay && (!raw.levels.ad.length || !raw.levels.adset.length))
+    fail("RECONCILIATION_FAILED","CAPTURE_INVALID");
   const numeric=(row:Json)=>({...row,...Object.fromEntries(
     ["impressions","clicks","reach","frequency","link_click"].map(k=>[k,row[k]??"0"]))});
   const wire={...raw,levels:{...raw.levels,ad:raw.levels.ad.map(numeric),adset:raw.levels.adset.map(numeric)}};
   const snapshot=mapMetaRows(wire,undefined,new Set(),new Set(),true);
   const attach=(row:MetaApiAd|MetaApiAdset,source:Json,isAd:boolean)=>{
     const ctx=row.currentMetadata!.sourceContext!;
-    const missing=["impressions","clicks","reach","frequency","link_click","omni_purchase","omni_purchase_values"]
-      .filter(key=>source[key]===null);
+    const missing=META_ARCHIVED_METRICS.filter(key=>source[key]===null);
     ctx.archivedMetrics={rowHash:hash(source),missing};
     if(source.frequency===null)row.frequency=null;
     row.purchaseCount=Number(integer(source.omni_purchase??"0"));

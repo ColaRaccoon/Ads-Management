@@ -284,6 +284,7 @@ export class SyncFoundationService {
     const metaWarnings=[...new Set([
       ...(receipt?.warnings??(receipt?[receipt.orphan ? "META_MISSING_ADSET_EXACT_SPEND" :
         receipt.excluded ? "META_INACTIVE_ORPHANS_ARCHIVED" : "META_COUNT_DIFFERENCE_ARCHIVED"]:[])),
+      ...(receipt?.differences?.includes("META_MISSING_METRICS")?["META_MISSING_METRICS"]:[]),
       ...(input.metaSpendReconciliation?[META_SPEND_WARNING]:[]),
       ...(input.metaPurchaseReconciliation?[META_PURCHASE_WARNING]:[]),
       ...(input.metaValueDifference?["META_PURCHASE_VALUE_MISMATCH"]:[])
@@ -547,7 +548,7 @@ export class SyncFoundationService {
       const receipt = connection.provider === SourceProvider.META ? input.metaReceipt : undefined;
       const state = receipt ? SourceCoverageState.PARTIAL : input.code === "FIELD_UNSUPPORTED"
         ? SourceCoverageState.UNSUPPORTED : SourceCoverageState.FAILED;
-      const warningCodes = [safeSyncCode(input.code), ...(receipt ? ["META_RAW_REVIEW_REQUIRED"] : []),
+      const warningCodes = [safeSyncCode(input.code), ...(receipt && input.code !== "META_PUBLISH_FAILED" ? ["META_RAW_REVIEW_REQUIRED"] : []),
         ...(input.diagnosticCode ? [input.diagnosticCode] : [])];
       await tx.runUnit.upsert({
         where: { runId_unitKey: { runId: run.id, unitKey: input.unitKey } },
