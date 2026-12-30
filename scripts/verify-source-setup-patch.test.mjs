@@ -18,6 +18,7 @@ const existing = ['cafe24-manual-preparation', 'cafe24-oauth.service', 'cafe24-t
 const reporting = ['daily-sync/meta-connection-verifier.service.js','daily-sync/scheduled-recovery.js','daily-sync/scheduled-recovery.service.js','storefront/collection-failures.js','storefront/storefront-control.service.js','common/source-read-policy.js','common/api-exception.filter.js','common/prisma.service.js','daily-sync/provider-credential-store.js', 'daily-sync/provider-oauth.service.js', 'daily-sync/stored-provider-auth.js',
   'daily-sync/connection-auth.service.js', 'daily-sync/canonical-api-writer.service.js', 'daily-sync/meta-mcp-ads.client.js',
   'daily-sync/cafe24-manual-worker.service.js',
+  'auth/http-security.guard.js', 'auth/authenticated-mutation-rate.guard.js',
   'daily-sync/cafe24-orders.client.js',
   'daily-sync/cafe24-scheduled-chunk.js', 'daily-sync/meta-day-preload.js', 'daily-sync/meta-day-batch.js',
   'daily-sync/meta-sync-runner.service.js', 'daily-sync/meta-failure-diagnostic.js', 'daily-sync/meta-failure-evidence.js', 'domain/meta-spend-reconciliation.js', 'domain/meta-purchase-reconciliation.js', 'daily-sync/meta-mcp-residual-proof.js',
@@ -51,6 +52,7 @@ const smartstore = [
   'domain/signature-enrichment.js', 'domain/snapshot-scope.js', 'domain/store.service.js',
   'mappings.controller.js', 'query.js', 'read-profits.js',
   'runtime.js', 'smartstore.controller.js', 'smartstore.module.js',
+  'tablet-check.controller.js', 'tablet-device.js',
   'sync.service.js', 'uploads.controller.js', 'write-control.js'
 ].map(name => `smartstore/${name}`);
 const unified = [
@@ -150,6 +152,21 @@ test('reporting accepts the complete reviewed Google, Cafe24 and unified patch a
     assert.match(proof.protectedUnchanged[name].sha256, /^[a-f0-9]{64}$/);
   }
 }));
+
+test('reporting requires the reviewed tablet check and rejects unrelated authentication changes', async () => {
+  await fixture(async ({ compiled, put, verify }) => {
+    await put(compiled, 'auth/other-auth.js', 'unexpected');
+    const result = verify();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Unreviewed C7 API change: auth\/other-auth.js/);
+  });
+  await fixture(async ({ compiled, verify }) => {
+    await rm(join(compiled, 'smartstore/tablet-check.controller.js'));
+    const result = verify();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Expected patch changes missing smartstore\/tablet-check.controller.js/);
+  });
+});
 
 test('unified closure rejects unknown additions and missing reviewed modules', async () => {
   await fixture(async ({ compiled, put, verify }) => {
