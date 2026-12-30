@@ -36,7 +36,6 @@ section.page { padding: 9px 12px; }
 .notice { background: #fff8e8; border-left: 3px solid #e7bb68; color: #774713; padding: 8px 12px; margin-top: 10px; }
 .notice p { margin: 0; font-size: 13px; line-height: 1.65; }
 .page .results { margin-top: 6px; padding: 7px 8px; }
-.excluded { margin: 0 0 6px; font-size: 12px; line-height: 1.4; color: var(--amber); }
 .coupon summary { cursor: pointer; }
 .coupon[open] { width: 160px; white-space: normal; line-height: 1.65; word-break: keep-all; }
 .coupon[open] summary { margin-bottom: 4px; }
@@ -71,7 +70,7 @@ section.page { padding: 9px 12px; }
 @media (min-width: 981px) and (min-height: 640px) {
   /* Fill the space below the desktop topbar, including when notices wrap. */
   .page { display: flex; flex-direction: column; max-height: calc(100dvh - 66px); }
-  .page :global(.page-title), .period, .metrics, .note, .excluded { flex-shrink: 0; }
+  .page :global(.page-title), .period, .metrics, .note { flex-shrink: 0; }
   .results { display: flex; flex-direction: column; min-height: 0; }
   .results :global(.table-wrap) { max-height: none; }
 }

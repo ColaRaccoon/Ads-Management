@@ -93,13 +93,6 @@ function SavedSales({ range }: { range: DateRange }) {
     </div>
 
     {visible && <section aria-label="제품별 성과" className={`panel ${styles.results}`}>
-      {(visible.summary.salesUnmatchedCount > 0 || visible.summary.adUnmatchedMetricCount > 0) &&
-        <p className={styles.excluded}>
-          상품이 매칭되지 않은 자료는 제품별 합계에서 제외됩니다.
-          {visible.summary.salesUnmatchedCount > 0 && ` 카페24 판매 ${number(visible.summary.salesUnmatchedCount)}행`}
-          {visible.summary.adUnmatchedMetricCount > 0 &&
-            ` Meta 광고 ${number(visible.summary.adUnmatchedMetricCount)}건 (광고비 ${money(visible.summary.adUnmatchedSpendKrw)})`}
-        </p>}
       <dl className={styles.metrics}>
         <div><dt>판매 수량</dt><dd>{number(visible.totals.quantity)}</dd></div>
         <div><dt>매출</dt><dd>{money(visible.totals.revenueKrw)}</dd></div>
