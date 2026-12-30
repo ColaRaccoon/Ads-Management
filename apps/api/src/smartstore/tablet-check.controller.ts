@@ -1,6 +1,6 @@
 import {
   Body, ConflictException, Controller, Get, Header, HttpCode, NotFoundException, Post, Req,
-  Inject, UseGuards, applyDecorators,
+  ForbiddenException, Inject, UseGuards, applyDecorators,
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
@@ -10,6 +10,8 @@ import { SmartstoreAdminGuard } from "./access";
 import { SmartstoreReader } from "./connection";
 import { TabletPreview, minutes } from "./tablet-preview";
 import { issueTabletForm, previewEnabled, tabletTargets } from "./tablet-vault";
+import { savingEnabled } from "./tablet-save";
+import { safeFailure } from "./runtime";
 import { input, invalid, type Input } from "./query";
 import { authenticateDevice, denied, NativeTabletCheck, proofHash, requireNativeRequest, tabletCheckEnabled, tabletDevice } from "./tablet-device";
 
@@ -21,8 +23,7 @@ const noStore = () => Header("Cache-Control", "private, no-store");
 const admin = () => applyDecorators(noStore(), HttpCode(200), UseGuards(SmartstoreAdminGuard),
   RequirePermissions("data.read", "operations.run", "settings.manage"));
 
-// One in-memory approval on one replica. The optional comparison path uses
-// only the read connection. No confirmation, import, sync or save route.
+// The web owner must confirm after the device completes every selected store.
 @Controller("smartstore/v1/tablet")
 export class TabletCheckController {
   private active?: Check;
@@ -38,14 +39,14 @@ export class TabletCheckController {
   private expire(check: Check) {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      if (this.active === check) this.clear();
+      if (this.active === check && !check.preview?.saving) this.clear();
     }, Math.max(1, check.expires - Date.now()));
     this.timer.unref();
   }
 
   private current() {
     if (!tabletCheckEnabled()) throw new NotFoundException();
-    if (this.active && this.active.expires <= Date.now()) this.clear();
+    if (this.active && !this.active.preview?.saving && this.active.expires <= Date.now()) this.clear();
     return this.active;
   }
 
@@ -61,7 +62,7 @@ export class TabletCheckController {
   status(@CurrentUser() user: AuthenticatedUser) {
     const check = this.owner(user);
     return {
-      ...(previewEnabled() ? { options: tabletTargets().map(t => t.name) } : {}),
+      ...(previewEnabled() ? { options: tabletTargets().map(t => t.name), saveEnabled: savingEnabled() } : {}),
       check: check ? { id: check.id, expires: check.expires, verified: check.verified ?? null,
         ...(check.preview ? { preview: check.preview.summary() } : {}) } : null,
     };
@@ -107,11 +108,29 @@ export class TabletCheckController {
     return this.status(user);
   }
 
+  @Post("confirm")
+  @admin()
+  async confirm(@CurrentUser() user: AuthenticatedUser, @Req() req: Request, @Body() body: Input) {
+    const check = this.owner(user, req);
+    const { id, date, count } = input(body, ["id", "date", "count"]);
+    if (!savingEnabled() || !check?.verified || !check.preview || id !== check.id) denied();
+    try {
+      await check.preview.confirm(user.id, check.id, date, count);
+    } catch (error) {
+      if (error instanceof ForbiddenException) denied();
+      throw safeFailure(error);
+    } finally {
+      if (!check.preview.saving && check.expires <= Date.now()) this.clear();
+    }
+    return this.status(user);
+  }
+
   @Post("check/end")
   @admin()
   end(@CurrentUser() user: AuthenticatedUser, @Req() req: Request, @Body() body: Input) {
     const check = this.owner(user, req);
     if (!check || input(body, ["id"]).id !== check.id) denied();
+    if (check.preview?.saving) throw new ConflictException();
     this.clear();
     return this.status(user);
   }

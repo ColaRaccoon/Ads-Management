@@ -123,6 +123,8 @@ export class ProfitSummaryService {
     dates: string[];
     reason: ProfitSummaryRecalculateReason;
   }) {
+    // An enclosing tablet transaction rolls back the orders on summary failure.
+    if (this.databaseService.inTabletTransaction?.()) return (await this.recalculateStoreDateList(params)).data;
     try {
       return (await this.recalculateStoreDateList(params)).data;
     } catch {

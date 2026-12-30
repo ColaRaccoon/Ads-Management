@@ -113,3 +113,48 @@ test("No preview on a writer or with invalid server credentials", () => {
     assert.equal(previewEnabled(), false);
   } finally { process.env = saved; }
 });
+
+test("One web confirmation after receipt of both stores. No confirmation on a stale or partial transfer", async () => {
+  const job = new TabletPreview(date, [{...base, rows: []}, {...other, rows: []}], new Date().toISOString(), true);
+  const proof = randomBytes(32).toString("hex");
+  job.claim("first", proofHash(proof));
+  let writes = 0;
+  const save = async (data: import("./tablet-save").TabletImport) => {
+    writes++;
+    assert.equal(data.stores.length,2);
+    assert.equal(data.stores[0].rows.length,1);
+    assert.equal(data.stores[1].rows.length,1);
+    return 2;
+  };
+  const confirm = () => job.confirm("admin", "first", date, 2, save);
+  for (const [i, target] of [base,other].entries()) {
+    await assert.rejects(confirm());
+    const body = { proof, storeId: target.storeId, jobId: "first" };
+    job.grant(body, () => "form");
+    job.page({ ...body, page: 1, hasNext: false, items: [row(String(123+i))] });
+  }
+  assert.equal(writes,0);
+  assert.equal(job.summary().canSave,true);
+  await assert.rejects(job.confirm("admin","first",date,1,save));
+  await assert.rejects(job.confirm("admin","first","2020-05-02",2,save));
+  const concurrent = await Promise.allSettled([confirm(), confirm()]);
+  assert.equal(concurrent.filter(s => s.status === "fulfilled").length,1);
+  await confirm();
+  assert.equal(job.summary().saved,2);
+  assert.equal(job.summary().canSave,false);
+  assert.equal(writes,1);
+  assert(!JSON.stringify(job.summary()).includes("productOrderId"));
+});
+
+test("An existing payment missing from the tablet blocks confirmation", async () => {
+  const job = new TabletPreview(date,[{...base,rows:[pcLine(pc)]}], new Date().toISOString(), true);
+  const proof = randomBytes(32).toString("hex");
+  job.claim("one", proofHash(proof));
+  const body = { proof, storeId: base.storeId, jobId: "one" };
+  job.grant(body, () => "form");
+  job.page({ ...body, page: 1, hasNext: false, items: [row("444")] });
+  assert.equal(job.summary().canSave,false);
+  let writes = 0;
+  await assert.rejects(job.confirm("admin","one",date,1,async () => ++writes));
+  assert.equal(writes,0);
+});

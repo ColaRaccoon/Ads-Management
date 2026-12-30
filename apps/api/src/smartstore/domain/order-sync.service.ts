@@ -1,6 +1,7 @@
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { MappingStatusFilter } from "./shared";
-import { BadRequestException, Injectable, OnModuleInit } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, OnModuleInit } from "@nestjs/common";
+import type { TabletRow } from "../tablet-orders";
 import {
   OrderItem,
   OrderRecord,
@@ -23,6 +24,7 @@ import {
 } from "./helpers";
 import {
   NaverCommerceService,
+  OrderStreamChunk,
   SyncedOrderItemInput,
 } from "./naver-commerce.service";
 import {
@@ -167,6 +169,7 @@ export class OrderSyncService implements OnModuleInit {
       mode?: string;
       requestedCutoffAt?: string;
       context?: OperationExecutionContext;
+      tabletRows?: TabletRow[];
     },
   ) {
     const snapshot = this.databaseService.getSnapshot();
@@ -179,10 +182,14 @@ export class OrderSyncService implements OnModuleInit {
       stage: "VALIDATING",
       stageStartedAt: nowIso(),
     });
+    const tablet = options?.tabletRows;
+    if (tablet && (!this.databaseService.inTabletTransaction() || options.context || !tablet.length ||
+        dateFrom !== dateTo || _rangeMode !== "MANUAL" || options.mode !== "MANUAL"))
+      throw new BadRequestException();
     let resolvedConfiguration;
     try {
       resolvedConfiguration =
-        this.naverCommerceService.getResolvedConfiguration(storeId);
+        tablet || this.naverCommerceService.getResolvedConfiguration(storeId);
     } catch {
       throw Object.assign(new Error("NAVER_CREDENTIAL_DECRYPT_FAILED"), {
         code: "NAVER_CREDENTIAL_DECRYPT_FAILED",
@@ -205,7 +212,7 @@ export class OrderSyncService implements OnModuleInit {
     // Raw payloads from older PC runs are outside this import. Never
     // collect new payloads or run a store-wide retention sweep here.
     const includeRawPayload = false;
-    const syncSource = "NAVER_LIVE";
+    const syncSource = tablet ? "NAVER_TABLET" : "NAVER_LIVE";
     const context = options?.context;
     const cutoff = options?.requestedCutoffAt ?? nowIso();
     const state = snapshot.orderSyncStates.find(
@@ -293,7 +300,7 @@ export class OrderSyncService implements OnModuleInit {
       pendingNameRecovery.set(item.externalProductId, pending);
     }
 
-    for await (const chunk of this.naverCommerceService.streamOrderItems(
+    const chunks = tablet ? [this.tabletChunk(tablet, dateFrom)] : this.naverCommerceService.streamOrderItems(
       storeId,
       dateFrom,
       dateTo,
@@ -314,7 +321,8 @@ export class OrderSyncService implements OnModuleInit {
           await context?.progress(progress);
         },
       },
-    )) {
+    );
+    for await (const chunk of chunks) {
       context?.signal.throwIfAborted();
       const entries = chunk.items;
       const currentProductIds = new Set<string>();
@@ -435,6 +443,8 @@ export class OrderSyncService implements OnModuleInit {
               orderSourceSignaturesCreated += 1;
             }
             const existingOrder = ordersById.get(entry.externalOrderId);
+            if (tablet && existingItem && (existingItem.orderId !== existingOrder?.id ||
+                existingItem.paymentDate !== dateFrom)) throw new ConflictException();
             let orderRecord: OrderRecord;
 
             if (existingOrder) {
@@ -667,6 +677,16 @@ export class OrderSyncService implements OnModuleInit {
       summaryStatus: result.summaryStatus,
     });
     return result;
+  }
+
+  private tabletChunk(rows: TabletRow[], date: string): OrderStreamChunk {
+    const items = rows.map(row => this.naverCommerceService.normalizeOrderDetail(row, undefined));
+    if (items.some(item => item.paymentDate !== date || item.rawPayload !== null || item.saleStatus === "UNKNOWN") ||
+        new Set(items.map(item => item.externalProductOrderId)).size !== items.length) throw new BadRequestException();
+    return {
+      items, fetchedCount: items.length, validatedCount: items.length, warnings: [],
+      checkpoint: { schemaVersion: 1, queryKind: "PAYMENT", windowFrom: date, windowTo: date, page: 1 },
+    };
   }
 
   async listOrderItems(query: {

@@ -185,6 +185,7 @@ if (profile === 'reporting') {
     'tablet-compare.js',
     'tablet-orders.js',
     'tablet-preview.js',
+    'tablet-save.js',
     'tablet-vault.js',
     'sync.service.js',
     'uploads.controller.js',

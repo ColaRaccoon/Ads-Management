@@ -613,7 +613,7 @@ export class NaverCommerceService {
     return results;
   }
 
-  private normalizeOrderDetail(
+  normalizeOrderDetail(
     detailEnvelope: JsonRecord,
     changedOrder: JsonRecord | undefined,
     options?: { includeRawPayload?: boolean },

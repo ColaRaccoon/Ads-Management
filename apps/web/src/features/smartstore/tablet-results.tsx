@@ -9,7 +9,8 @@ type Difference = {
 };
 type Result = { pc: Totals; tablet: Totals; diff: Difference };
 type Status = { name: string; issued: boolean; received: number; baseline: Totals; report?: Result };
-export type Preview = { date: string; complete: boolean; stores: Status[] };
+export type Preview = { date: string; complete: boolean; stores: Status[];
+  saveState?: "pending" | "saving" | "saved" | "failed"; saved?: number; canSave?: boolean };
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 const volume = (a: Totals) => `주문 ${n(a.orders)}건 · 상품주문 ${n(a.items)}건 · 수량 ${n(a.qty)}개 · 결제 ${n(a.amount)}원`;
@@ -23,7 +24,8 @@ function matches(d: Difference) {
   return ![d.pcOnly, d.tabletOnly, d.grouping, d.quantity, d.amount, d.delivery, d.commission].some(Boolean);
 }
 export function comparisonText(p: Preview) {
-  return [`${p.date} 한국시간 결제일 · 조회 전용 · ${p.complete ? "대조 완료" : "일부 미완료"}`,
+  return [`${p.date} 한국시간 결제일 · ${p.saveState === "saved" ? "저장 완료 " + p.saved + "건" :
+    p.saveState === "failed" ? "저장 결과 확인 필요" : p.saveState === "saving" ? "저장 중" : "조회 결과"} · ${p.complete ? "대조 완료" : "일부 미완료"}`,
     ...p.stores.flatMap(s => {
       const r = s.report;
       return r ? [s.name, "PC " + volume(r.pc), "탭 " + volume(r.tablet),
@@ -45,7 +47,13 @@ export function TabletResults({ preview, verified }: { preview: Preview; verifie
   return <>
     <div className="ss-notice" role="status"><b>{preview.date} 결제분 · {preview.complete ? "대조 완료" :
       verified ? "태블릿 조회 중" : "기기 응답 대기 중"}</b>
-      <p>주문은 저장되지 않습니다. 앱의 최종 저장 안내는 건너뛰세요.</p>
+      {preview.saveState === "saved" ? <p><b>상품주문 {n(preview.saved ?? 0)}건 저장 완료</b> · 일별 손익 갱신 완료</p> :
+       preview.saveState === "saving" ? <p>주문과 일별 손익을 저장 중입니다. 화면을 유지해 주세요.</p> :
+       preview.saveState === "failed" ? <p role="alert">저장 결과를 확인하지 못했습니다. 주문 목록을 확인하고 다시 조회해 주세요.</p> :
+       preview.saveState ? <p>{preview.complete && !preview.canSave ?
+         "저장할 주문이 없거나 기존 주문과 맞지 않아 저장할 수 없습니다." :
+         "웹에서 최종 저장을 눌러야 주문이 반영됩니다. 대조만 하려면 종료하세요."}</p> :
+       <p>주문은 저장되지 않습니다. 앱의 최종 저장 안내는 건너뛰세요.</p>}
     </div>
     {preview.stores.map((store, index) => <section key={index} className="ss-editor">
       <h3>{store.name} · {store.report ? "조회 결과 수신" : store.issued ?
@@ -59,6 +67,6 @@ export function TabletResults({ preview, verified }: { preview: Preview; verifie
       }}>대조 결과 복사</button>
       <span role="status">{copy}</span>
     </div>}
-    <p className="muted">PC 기준은 승인 시점의 저장분입니다. 전체 결제액은 반품·취소 요청을 포함하며 배송비는 별도입니다. 판매 금액은 판매 상태인 상품주문만 합산합니다.</p>
+    <p className="muted">PC 기준은 조회 승인 당시의 저장분입니다. 금액과 상태 차이는 양쪽에 있는 상품주문만 비교합니다. 결제액은 취소·반품 요청을 포함하며 배송비는 별도입니다.</p>
   </>;
 }

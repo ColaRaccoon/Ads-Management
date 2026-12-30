@@ -9,7 +9,7 @@ import { TabletResults, type Preview } from "./tablet-results";
 import { api } from "./access";
 
 const path = api + "/tablet/check";
-type Result = { options?: string[]; check: null | { id: string; expires: number; verified: number | null; preview?: Preview } };
+type Result = { options?: string[]; saveEnabled?: boolean; check: null | { id: string; expires: number; verified: number | null; preview?: Preview } };
 const clock = (time: number) => new Date(time).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul" });
 
 export function TabletCheck({ userId }: { userId: string }) {
@@ -28,13 +28,36 @@ export function TabletCheck({ userId }: { userId: string }) {
     refetchInterval: query => {
       const check = query.state.data?.check;
       if (!check || query.state.status === "error" || busy) return false;
-      return check.verified && (!check.preview || check.preview.complete)
+      return check.verified && (!check.preview || (check.preview.complete && check.preview.saveState !== "saving"))
         ? Math.max(1000, check.expires - Date.now() + 500) : 5000;
     },
   });
   if (!allowed) return null;
   const check = state.data?.check;
   const options = state.data?.options;
+  const writable = state.data?.saveEnabled;
+  const result = check?.preview;
+  const count = result?.stores.reduce((n, s) => n + (s.report?.tablet.items ?? 0), 0) ?? 0;
+  async function confirmSave() {
+    if (!check || !result?.canSave || !writable || busy || !window.confirm(
+      result.date + " · " + result.stores.map(s => s.name + " " + s.received + "건").join(", ") +
+      "\n상품주문 " + count + "건을 운영 DB에 저장하고 해당 날짜의 손익을 다시 계산할까요?")) return;
+    setBusy(true);
+    setIssue("");
+    try {
+      await client.cancelQueries({ queryKey: key });
+      const next = await apiRequest<Result>(api + "/tablet/confirm", {
+        method: "POST", body: { id: check.id, date: result.date, count }, cache: "no-store",
+      });
+      await client.cancelQueries({ queryKey: key });
+      client.setQueryData(key, next);
+      await client.invalidateQueries({ queryKey: ["smartstore",userId], predicate: q => q.queryKey[2] !== "tablet-check" });
+    } catch {
+      const status = await state.refetch();
+      if (status.data?.check?.preview?.saveState !== "saved")
+        setIssue("저장 상태를 확인하세요. 저장 중이면 기다리고, 다른 작업이 진행됐다면 주문 내역을 먼저 확인하세요.");
+    } finally { setBusy(false); }
+  }
   async function post(end: boolean) {
     if (busy) return;
     const code = field.current?.value.replace(/[\s-]/g, "");
@@ -63,7 +86,7 @@ export function TabletCheck({ userId }: { userId: string }) {
   return <article className="panel ss-editor" aria-labelledby="tablet-check-title">
     <div className="ss-heading">
       <h2 id="tablet-check-title">{options ? "갤럭시 탭 주문 조회·대조" : "갤럭시 탭 연결 확인"}</h2>
-      <span>{options ? "조회 전용" : "기기 인증 전용"}</span>
+      <span>{writable ? "대조 후 직접 저장" : options ? "조회 전용" : "기기 인증 전용"}</span>
     </div>
     {options ? <p>등록한 탭에서 네이버 판매자 인증 후 하루치 주문을 조회합니다. PC 저장분과 비교한 집계는 기기 인증 후 15분 동안 볼 수 있습니다.</p> :
       <p>등록한 태블릿의 서명만 확인합니다. 네이버 인증, 주문 조회와 저장은 실행하지 않습니다.</p>}
@@ -74,6 +97,11 @@ export function TabletCheck({ userId }: { userId: string }) {
         {check.preview ? <>
           <p>한국시간 {clock(check.expires)}까지 {check.verified ? "결과를 확인하세요." : "앱의 ‘웹에서 수집을 승인했습니다’를 체크하고 ‘수집 및 전송’을 누르세요."}</p>
           <TabletResults preview={check.preview} verified={!!check.verified} />
+          {writable && result?.canSave && <div className="ss-toolbar">
+            <button type="button" className="button primary" disabled={busy} onClick={() => void confirmSave()}>
+              {busy ? "저장 확인 중" : result.date + " 상품주문 " + count.toLocaleString("ko-KR") + "건 최종 저장"}
+            </button>
+          </div>}
         </> : check.verified ? <div className="ss-notice" role="status"><b>기기 인증 성공</b> · 한국시간 {clock(check.verified)}
           <p>이 기기와 서버의 연결을 확인했습니다. 앱에서 주문 요청 안내가 보여도 이 테스트는 완료됐습니다.</p>
         </div> : <div className="ss-notice" role="status">
@@ -84,8 +112,8 @@ export function TabletCheck({ userId }: { userId: string }) {
         <div className="ss-toolbar">
           {(!check.verified || check.preview) && <button type="button" className="button" disabled={busy || state.isFetching}
             onClick={() => void state.refetch()}>결과 확인</button>}
-          <button type="button" className="button" disabled={busy} onClick={() => void post(true)}>
-            {check.preview ? check.preview.complete ? "대조 종료" : "승인 취소" : check.verified ? "확인 종료" : "확인 취소"}</button>
+          <button type="button" className="button" disabled={busy || result?.saveState === "saving"} onClick={() => void post(true)}>
+            {check.preview ? check.preview.complete ? result?.canSave ? "저장 없이 종료" : "대조 종료" : "승인 취소" : check.verified ? "확인 종료" : "확인 취소"}</button>
         </div>
       </> : <form className="ss-toolbar" autoComplete="off" onSubmit={e => { e.preventDefault(); void post(false); }}>
         {options && <>

@@ -259,6 +259,30 @@ const mappingFields = ["storeId", "orderSourceSignatureId", "canonicalSalesUnitI
 @Injectable()
 export class DatabaseService implements OnApplicationShutdown {
   private readonly snapshotContext = new AsyncLocalStorage<{ snapshot: DatabaseShape; raw: DatabaseShape }>();
+  private readonly tabletTransaction = new AsyncLocalStorage<PoolClient>();
+
+  // A fresh domain handles one confirmed job. Admission, the two stores and
+  // their daily summaries must all succeed before the single commit.
+  async withTabletTransaction<T>(run: (client: PoolClient) => Promise<T>) {
+    if (this.tabletTransaction.getStore()) throw new ConflictException();
+    const client = await this.acquirePostgresClient();
+    try {
+      await this.beginWrite(client);
+      await client.query("SET LOCAL search_path=pg_catalog,public");
+      await client.query("SET LOCAL idle_in_transaction_session_timeout='45s'");
+      await client.query("SET LOCAL lock_timeout='3s'");
+      const lock = await client.query("SELECT pg_try_advisory_xact_lock(7192341) AS acquired");
+      if (!lock.rows[0].acquired) throw new ConflictException();
+      const result = await this.tabletTransaction.run(client, () => run(client));
+      if ((await client.query("COMMIT")).command !== "COMMIT") throw new ConflictException();
+      return result;
+    } catch (error) {
+      await this.rollbackPostgresTransaction(client, error);
+      throw error;
+    } finally { client.release(); }
+  }
+
+  inTabletTransaction() { return !!this.tabletTransaction.getStore(); }
   private readonly scopedPostgres = true;
   private readonly storageMode: StorageMode = "postgres";
   private readonly pool: Pool;
@@ -360,7 +384,7 @@ export class DatabaseService implements OnApplicationShutdown {
   }
 
   async withSnapshot<T>(scope: SnapshotScope, action: () => Promise<T> | T): Promise<T> {
-    const raw = await this.readScopedSnapshot(scope);
+    const raw = await this.readScopedSnapshot(scope, this.tabletTransaction.getStore());
     const snapshot = this.normalizeSnapshot(raw, false);
     const counts = this.costCounts.get(raw);
     if (counts) this.costCounts.set(snapshot, counts);
@@ -710,12 +734,15 @@ export class DatabaseService implements OnApplicationShutdown {
         throw new Error("OPERATION_LEASE_LOST");
     };
     return this.runPostgresCommitted(async () => {
-      const client = await this.acquirePostgresClient();
+      const outer = this.tabletTransaction.getStore();
+      const client = outer ?? await this.acquirePostgresClient();
       try {
-        await this.beginWrite(client);
-        await client.query("SET LOCAL lock_timeout = '10s'");
-        await client.query("SET LOCAL statement_timeout = '30s'");
-        await client.query("SELECT pg_advisory_xact_lock(7192341)");
+        if (!outer) {
+          await this.beginWrite(client);
+          await client.query("SET LOCAL lock_timeout = '10s'");
+          await client.query("SET LOCAL statement_timeout = '30s'");
+          await client.query("SELECT pg_advisory_xact_lock(7192341)");
+        } else if (fence || admission || !storeId || !scope) throw new ConflictException();
         const keys: Array<keyof DatabaseShape> = [
           "operations",
           "orderSyncBatches",
@@ -740,6 +767,9 @@ export class DatabaseService implements OnApplicationShutdown {
           const items = await client.query("SELECT payload FROM order_items WHERE payload->>'storeId'=$1 AND payload->>'externalProductOrderId'=ANY($2::text[]) FOR UPDATE", [storeId, [...scope.itemIds]]);
           draft.orders = orders.rows.map(row => row.payload);
           draft.orderItems = items.rows.map(row => row.payload);
+          if (outer && (new Set(draft.orders.map(row => row.externalOrderId)).size !== draft.orders.length ||
+              new Set(draft.orderItems.map(row => row.externalProductOrderId)).size !== draft.orderItems.length))
+            throw new ConflictException();
         }
         const writableRows = new Set<unknown>();
         for (const key of keys) {
@@ -842,6 +872,8 @@ export class DatabaseService implements OnApplicationShutdown {
               (writableRows.has(row) || !before.get(key)?.has(row.id)) &&
               before.get(key)?.get(row.id) !== hashPayload(row),
           );
+          if (outer && changed.length && !["orders", "orderItems", "products", "orderSourceSignatures"].includes(key))
+            throw new ConflictException();
           if (key === "stores") {
             // This module may only record the outcome of an existing Naver store's sync.
             // Reject a stale snapshot instead of replacing any PC-managed setting.
@@ -860,14 +892,14 @@ export class DatabaseService implements OnApplicationShutdown {
           }
         }
         if (leaseExpiresAt && leaseExpiresAt <= new Date().toISOString()) throw new Error("OPERATION_LEASE_LOST");
-        await client.query("COMMIT");
+        if (!outer) await client.query("COMMIT");
         this.database = draft;
         return result;
       } catch (error) {
-        await this.rollbackPostgresTransaction(client, error);
+        if (!outer) await this.rollbackPostgresTransaction(client, error);
         throw error;
       } finally {
-        client.release();
+        if (!outer) client.release();
       }
     });
   }
@@ -1796,9 +1828,10 @@ export class DatabaseService implements OnApplicationShutdown {
     return this.runPostgresCommitted(async () => {
       // Upload/mapping callers may only have a small admission snapshot. Always
       // calculate from committed rows for these dates, never from unloaded arrays.
-      const client = await this.acquirePostgresClient();
+      const outer = this.tabletTransaction.getStore();
+      const client = outer ?? await this.acquirePostgresClient();
       try {
-        await this.beginWrite(client, true);
+        if (!outer) await this.beginWrite(client, true);
         const size = this.scopedPostgres && params.combineResults ? 7 : dates.length;
         const parts: DailyProfitSummaryReplacementResult<T>[] = [];
         for (let i = 0; i < dates.length; i += size) {
@@ -1829,7 +1862,7 @@ export class DatabaseService implements OnApplicationShutdown {
           { key: "dailyStoreSummaries", tableName: "daily_store_summaries" },
           replacement.dailyStoreSummaries,
         );
-        await client.query("COMMIT");
+        if (!outer) await client.query("COMMIT");
         this.replaceDailyProfitSummaryRowsInSnapshot(this.database, {
           storeId: params.storeId,
           dates,
@@ -1838,10 +1871,10 @@ export class DatabaseService implements OnApplicationShutdown {
         });
         return replacement.result;
       } catch (error) {
-        await this.rollbackPostgresTransaction(client, error);
+        if (!outer) await this.rollbackPostgresTransaction(client, error);
         throw error;
       } finally {
-        client.release();
+        if (!outer) client.release();
       }
     });
   }
