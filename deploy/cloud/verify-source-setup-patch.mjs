@@ -182,6 +182,10 @@ if (profile === 'reporting') {
     'smartstore.module.js',
     'tablet-check.controller.js',
     'tablet-device.js',
+    'tablet-compare.js',
+    'tablet-orders.js',
+    'tablet-preview.js',
+    'tablet-vault.js',
     'sync.service.js',
     'uploads.controller.js',
     'write-control.js'

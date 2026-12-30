@@ -81,7 +81,9 @@ test("A registered signature proves the device once, yields no order job and can
   assert(result?.verified);
   assert.deepEqual(Object.keys(result).sort(), ["expires", "id", "verified"]);
   assert.throws(() => api.claim(native, d.claim()), ForbiddenException);
-  assert.equal("grant" in api || "page" in api || "confirm" in api, false);
+  assert.throws(() => api.grant(native, { jobId: result.id, proof: d.proof }), ForbiddenException);
+  assert.throws(() => api.page(native, { jobId: result.id, proof: d.proof }), ForbiddenException);
+  assert.equal("confirm" in api, false);
 }));
 
 test("Only the marked native POST uses device proof. Browser routes keep both global checks.", async () => {

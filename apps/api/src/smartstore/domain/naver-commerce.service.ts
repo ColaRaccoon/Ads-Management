@@ -182,7 +182,7 @@ export const createNaverClientSecretSign = (
     "utf8",
   ).toString("base64");
 
-const saleStatusFromNaverState = (
+export const saleStatusFromNaverState = (
   productOrderStatus: string | null,
   claimStatus: string | null,
 ): SaleStatus => {

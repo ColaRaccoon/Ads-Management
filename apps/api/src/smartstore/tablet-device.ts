@@ -4,11 +4,12 @@ import type { Request } from "express";
 import { input, type Input } from "./query";
 
 // A signed native request has no web session or CSRF cookie. This policy
-// belongs only to the explicitly marked, exact tablet verification endpoint.
+// belongs only to the three marked native POST handlers. The controller
+// requires the signed claim and its one-use high entropy proof on later calls.
 const verificationHandler = Symbol("smartstore.tablet.check");
 export const NativeTabletCheck = () => SetMetadata(verificationHandler, true);
 export function isNativeTabletCheck(context: ExecutionContext, request: Request) {
-  return request.method === "POST" && request.originalUrl === "/api/smartstore/v1/tablet/claim" &&
+  return request.method === "POST" && /^\/api\/smartstore\/v1\/tablet\/(claim|grant|page)$/.test(request.originalUrl) &&
     Reflect.getOwnMetadata(verificationHandler, context.getHandler()) === true;
 }
 export function requireNativeRequest(req: Request) {

@@ -4,10 +4,12 @@ import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/use-auth";
 import { apiRequest } from "@/lib/api";
+import { koreaYesterdayDateInput } from "@/lib/korea-date";
+import { TabletResults, type Preview } from "./tablet-results";
 import { api } from "./access";
 
 const path = api + "/tablet/check";
-type Result = { check: null | { id: string; expires: number; verified: number | null } };
+type Result = { options?: string[]; check: null | { id: string; expires: number; verified: number | null; preview?: Preview } };
 const clock = (time: number) => new Date(time).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul" });
 
 export function TabletCheck({ userId }: { userId: string }) {
@@ -16,6 +18,8 @@ export function TabletCheck({ userId }: { userId: string }) {
   const field = useRef<HTMLInputElement>(null);
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [date, setDate] = useState(() => koreaYesterdayDateInput());
+  const [selection, setSelection] = useState("both");
   const client = useQueryClient();
   const key = ["smartstore", userId, "tablet-check"];
   const state = useQuery({
@@ -24,11 +28,13 @@ export function TabletCheck({ userId }: { userId: string }) {
     refetchInterval: query => {
       const check = query.state.data?.check;
       if (!check || query.state.status === "error" || busy) return false;
-      return check.verified ? Math.max(1000, check.expires - Date.now() + 500) : 5000;
+      return check.verified && (!check.preview || check.preview.complete)
+        ? Math.max(1000, check.expires - Date.now() + 500) : 5000;
     },
   });
   if (!allowed) return null;
   const check = state.data?.check;
+  const options = state.data?.options;
   async function post(end: boolean) {
     if (busy) return;
     const code = field.current?.value.replace(/[\s-]/g, "");
@@ -42,8 +48,8 @@ export function TabletCheck({ userId }: { userId: string }) {
     if (field.current) field.current.value = "";
     try {
       await client.cancelQueries({ queryKey: key });
-      const update = await apiRequest<Result>(end ? path + "/end" : path, {
-        method: "POST", body: end ? { id: check?.id } : { code }, cache: "no-store",
+      const update = await apiRequest<Result>(end ? path + "/end" : options ? api + "/tablet/preview" : path, {
+        method: "POST", body: end ? { id: check?.id } : options ? { code, date, selection } : { code }, cache: "no-store",
       });
       await client.cancelQueries({ queryKey: key });
       client.setQueryData(key, update);
@@ -56,15 +62,19 @@ export function TabletCheck({ userId }: { userId: string }) {
   }
   return <article className="panel ss-editor" aria-labelledby="tablet-check-title">
     <div className="ss-heading">
-      <h2 id="tablet-check-title">갤럭시 탭 연결 확인</h2>
-      <span>기기 인증 전용</span>
+      <h2 id="tablet-check-title">{options ? "갤럭시 탭 주문 조회·대조" : "갤럭시 탭 연결 확인"}</h2>
+      <span>{options ? "조회 전용" : "기기 인증 전용"}</span>
     </div>
-    <p>등록한 태블릿의 서명만 확인합니다. 네이버 인증, 주문 조회와 저장은 실행하지 않습니다.</p>
+    {options ? <p>등록한 탭에서 네이버 판매자 인증 후 하루치 주문을 조회합니다. PC 저장분과 비교한 집계는 기기 인증 후 15분 동안 볼 수 있습니다.</p> :
+      <p>등록한 태블릿의 서명만 확인합니다. 네이버 인증, 주문 조회와 저장은 실행하지 않습니다.</p>}
     {state.isError ? <div role="alert">연결 상태를 불러오지 못했습니다. <button type="button" className="button"
       onClick={() => void state.refetch()}>다시 확인</button></div> :
       state.isPending ? <p role="status">연결 상태를 확인하고 있습니다.</p> :
       check ? <>
-        {check.verified ? <div className="ss-notice" role="status"><b>기기 인증 성공</b> · 한국시간 {clock(check.verified)}
+        {check.preview ? <>
+          <p>한국시간 {clock(check.expires)}까지 {check.verified ? "결과를 확인하세요." : "앱의 ‘웹에서 수집을 승인했습니다’를 체크하고 ‘수집 및 전송’을 누르세요."}</p>
+          <TabletResults preview={check.preview} verified={!!check.verified} />
+        </> : check.verified ? <div className="ss-notice" role="status"><b>기기 인증 성공</b> · 한국시간 {clock(check.verified)}
           <p>이 기기와 서버의 연결을 확인했습니다. 앱에서 주문 요청 안내가 보여도 이 테스트는 완료됐습니다.</p>
         </div> : <div className="ss-notice" role="status">
           <b>기기 응답 대기 중</b> · 한국시간 {clock(check.expires)}까지
@@ -72,17 +82,29 @@ export function TabletCheck({ userId }: { userId: string }) {
           <p>시험용 앱에 ‘웹에서 수집 요청을 확인하지 못했습니다’가 표시되면 ‘웹에서 결과 확인’을 누르세요. 여기에서 인증 결과를 확인할 수 있습니다.</p>
         </div>}
         <div className="ss-toolbar">
-          {!check.verified && <button type="button" className="button" disabled={busy || state.isFetching}
+          {(!check.verified || check.preview) && <button type="button" className="button" disabled={busy || state.isFetching}
             onClick={() => void state.refetch()}>결과 확인</button>}
           <button type="button" className="button" disabled={busy} onClick={() => void post(true)}>
-            {check.verified ? "확인 종료" : "확인 취소"}</button>
+            {check.preview ? check.preview.complete ? "대조 종료" : "승인 취소" : check.verified ? "확인 종료" : "확인 취소"}</button>
         </div>
       </> : <form className="ss-toolbar" autoComplete="off" onSubmit={e => { e.preventDefault(); void post(false); }}>
+        {options && <>
+          <label>결제일 (한국시간)
+            <input className="input" type="date" required value={date} max={koreaYesterdayDateInput()}
+              onChange={e => setDate(e.target.value)} disabled={busy} />
+          </label>
+          <label>조회 스토어
+            <select className="input" value={selection} onChange={e => setSelection(e.target.value)} disabled={busy}>
+              <option value="both">두 스토어 모두</option>
+              {options.map((name, i) => <option value={String(i)} key={i}>{name}</option>)}
+            </select>
+          </label>
+        </>}
         <label>앱 연결 코드 16자리
           <input ref={field} className="input" placeholder="앱에서 복사한 코드" maxLength={24} required
             autoComplete="off" spellCheck={false} disabled={busy} />
         </label>
-        <button className="button primary" type="submit" disabled={busy}>연결 확인 시작</button>
+        <button className="button primary" type="submit" disabled={busy}>{options ? "조회·대조 승인" : "연결 확인 시작"}</button>
       </form>}
     {issue && <p className="ss-warning" role="alert">{issue}</p>}
   </article>;

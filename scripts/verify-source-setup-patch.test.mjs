@@ -53,6 +53,7 @@ const smartstore = [
   'mappings.controller.js', 'query.js', 'read-profits.js',
   'runtime.js', 'smartstore.controller.js', 'smartstore.module.js',
   'tablet-check.controller.js', 'tablet-device.js',
+  'tablet-compare.js', 'tablet-orders.js', 'tablet-preview.js', 'tablet-vault.js',
   'sync.service.js', 'uploads.controller.js', 'write-control.js'
 ].map(name => `smartstore/${name}`);
 const unified = [
