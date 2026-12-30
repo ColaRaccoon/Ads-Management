@@ -12,6 +12,7 @@ import { tabs, type Tab, type Capabilities, useSmartstoreAccess } from "./access
 import { filters, scopeParams, type Scope, type Store, useRead, validRange } from "./model";
 import { Read } from "./shared";
 import { Orders } from "./orders";
+import { TabletCheck } from "./tablet-check";
 import { Mappings } from "./mappings";
 import { Uploads } from "./uploads";
 import { Profits } from "./profits";
@@ -50,6 +51,7 @@ function Workspace({ userId, flags, tab }: { userId: string; flags: Capabilities
       {tabs.map(([id, text]) => <Link key={id} href={"/smartstore/" + id + (scopeKey ? "?" + scopeKey : "")}
         aria-current={id === tab ? "page" : undefined}>{text}</Link>)}
     </nav>
+    {tab === "orders" && flags.tabletCheck && <TabletCheck userId={userId} />}
     <Read query={stores}>{({ items }) => !items.length ? <p className="ss-notice">등록된 스토어가 없습니다.</p> :
       !scope || !validRange(dateFrom, dateTo) ?
         <p className="ss-notice ss-warning" role="alert">스토어나 조회 기간을 확인해 주세요. <Link className="button" href={"/smartstore/" + tab}>기본 조건으로 열기</Link></p> :

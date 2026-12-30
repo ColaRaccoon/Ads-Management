@@ -31,6 +31,7 @@ import {
 import { getProfits, getProfitDetail } from "./read-profits";
 import { RequirePermissions } from "../auth/route-decorators";
 import { SmartstoreAdminGuard, smartstoreFlags } from "./access";
+import { tabletCheckEnabled } from "./tablet-device";
 
 function Read(path: string) {
   return applyDecorators(
@@ -168,7 +169,8 @@ export class SmartstoreController {
   }
 
   @Read("capabilities")
-  capabilities() {
-    return smartstoreFlags();
+  capabilities(@CurrentUser() user: AuthenticatedUser) {
+    const flags = smartstoreFlags();
+    return user?.role === "SUPER_ADMIN" && tabletCheckEnabled() ? { ...flags, tabletCheck: true } : flags;
   }
 }

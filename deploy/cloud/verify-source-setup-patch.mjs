@@ -16,6 +16,8 @@ if (profile !== undefined && profile !== 'reporting') throw Error('Unknown patch
 if (profile === 'reporting') {
   // Only the two recommendations that link to the renamed menu may change.
   expected.add('decisions/decisions.service.js');
+  expected.add('auth/http-security.guard.js');
+  expected.add('auth/authenticated-mutation-rate.guard.js');
   expected.add('daily-sync/connection-auth.service.js');
   expected.add('daily-sync/meta-connection-verifier.service.js');
   expected.add('daily-sync/scheduled-recovery.js');
@@ -178,6 +180,8 @@ if (profile === 'reporting') {
     'runtime.js',
     'smartstore.controller.js',
     'smartstore.module.js',
+    'tablet-check.controller.js',
+    'tablet-device.js',
     'sync.service.js',
     'uploads.controller.js',
     'write-control.js'

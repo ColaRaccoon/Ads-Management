@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } 
 import { Request } from "express";
 import { AuthRequestSecurityService } from "./request-security.service";
 import { isMachineSyncPost } from "../common/api-routing";
+import { isNativeTabletCheck, requireNativeRequest } from "../smartstore/tablet-device";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const AUTH_SECURITY_ROUTES = new Set([
@@ -23,6 +24,12 @@ export class HttpSecurityGuard implements CanActivate {
 
     if (path === "/api/health/live" || path === "/api/health/ready") return true;
     await this.security.assertTrustedTransport(request);
+    if (isNativeTabletCheck(context, request)) {
+      await this.security.assertGeneralRead(request);
+      requireNativeRequest(request);
+      // The claim handler verifies both the one-use web approval and the device signature.
+      return true;
+    }
     if (method === "GET" && path === "/integrations/cafe24/oauth/callback") {
       if (String(request.originalUrl ?? request.url ?? "").length > 2_048)
         throw new HttpException({ code: "RUN_LIMIT_EXCEEDED",

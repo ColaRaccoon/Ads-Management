@@ -10,7 +10,7 @@ export const tabs = [
   ["orders", "주문 데이터"], ["mappings", "매핑 관리"], ["uploads", "광고 업로드"], ["profits", "순익 분석"]
 ] as const;
 export type Tab = typeof tabs[number][0];
-export type Capabilities = { enabled: boolean; sync: boolean; syncAll?: boolean; recalculate?: boolean; mapping: boolean; upload: boolean };
+export type Capabilities = { enabled: boolean; tabletCheck?: boolean; sync: boolean; syncAll?: boolean; recalculate?: boolean; mapping: boolean; upload: boolean };
 export const capabilityKey = (userId: string) => ["smartstore", userId, "capabilities"] as const;
 
 export function isManager(user: AuthUser | null) {
