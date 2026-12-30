@@ -20,6 +20,7 @@ import { CAFE24_OPTION_VALUE_LIMIT, CAFE24_BUSINESS_KEY_BYTE_LIMIT, cafe24Option
 type PublishHeader = {
   connectionId: string; runId: string; generation: bigint; metricDate: Date;
   pageCount: number; policyVersion: number; checkpointValue?: string | null;
+  manualBaseline?: { lastSuccessRunId: string | null; primarySource: string };
 };
 
 @Injectable()
@@ -62,7 +63,7 @@ export class Cafe24CanonicalWriterService {
     return this.foundation.publishCafe24Window({
       runId: input.runId, generation: input.generation, unitKey: day,
       windowDate: input.metricDate, checkpointValue: input.checkpointValue,
-      daySnapshot: true,
+      daySnapshot: true, manualBaseline: input.manualBaseline,
       affectedDates: [{ orderDate: input.metricDate, policyVersion: input.policyVersion }],
       fetchedCount: input.orders.length, pageCount: input.pageCount, complete: true,
       writeRows: async (tx) => {

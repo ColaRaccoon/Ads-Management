@@ -10,6 +10,7 @@ const ORDER_FIELDS = ["order_id", "shop_no", "order_date", "updated_date", "paym
 const ITEM_FIELDS = ["order_item_code", "product_no", "product_name", "option_value", "quantity", "product_price", "order_status"];
 export type Cafe24ChunkState = { version: 1; connectionId: string; day: string; startedAt: string;
   stage: "LIST_FIRST" | "ITEMS_FIRST" | "LIST_VERIFY" | "ITEMS_VERIFY" | "READY";
+  manual?: { policyVersion: number; primarySource: string; lastSuccessRunId: string | null; verifiedAt?: string };
   count: number; pages: number; first: Record<string, unknown>[]; second: Record<string, unknown>[];
   items: unknown[][]; cursor: number; verifiedItems: number; restarted?: true };
 const project = (row: unknown, keys: string[]) => {
@@ -116,9 +117,13 @@ export async function cafe24Chunk(input: { connectionId: string; mallId: string;
       state.cursor = 0;
     }
   } else if (state.stage === "ITEMS_FIRST" || state.stage === "ITEMS_VERIFY") {
-    let reads = 0;
+    let reads = 0, previousStart = 0;
     while (state.cursor < state.first.length && reads < 20 && now() < input.deadlineAt - 25_000) {
-      if (reads) await (input.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(500);
+      // A manual day uses the same minimum 500 ms between starts as the original day reader.
+      // Time spent waiting for a response already counts toward that interval.
+      const delay = state.manual ? Math.max(0, previousStart + 500 - now()) : 500;
+      if (reads && delay) await (input.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(delay);
+      previousStart = now();
       const row = state.first[state.cursor], items = await input.items(identifier(row.order_id));
       if (!Array.isArray(items) || items.length === 0 || items.length >= CAFE24_PAGE_LIMIT)
         throw new ProviderFailure("PARTIAL_PAGE", false);

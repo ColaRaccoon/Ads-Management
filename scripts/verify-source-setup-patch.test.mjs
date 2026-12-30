@@ -17,6 +17,7 @@ const existing = ['cafe24-manual-preparation', 'cafe24-oauth.service', 'cafe24-t
   .concat(['storefront/storefront-read.service.js', 'exchange-rates/exchange-rate-provider.js', 'auth/machine-sync.guard.js']);
 const reporting = ['daily-sync/meta-connection-verifier.service.js','daily-sync/scheduled-recovery.js','daily-sync/scheduled-recovery.service.js','storefront/collection-failures.js','storefront/storefront-control.service.js','common/source-read-policy.js','common/api-exception.filter.js','common/prisma.service.js','daily-sync/provider-credential-store.js', 'daily-sync/provider-oauth.service.js', 'daily-sync/stored-provider-auth.js',
   'daily-sync/connection-auth.service.js', 'daily-sync/canonical-api-writer.service.js', 'daily-sync/meta-mcp-ads.client.js',
+  'daily-sync/cafe24-manual-worker.service.js',
   'daily-sync/cafe24-scheduled-chunk.js', 'daily-sync/meta-day-preload.js', 'daily-sync/meta-day-batch.js',
   'daily-sync/meta-sync-runner.service.js', 'daily-sync/meta-failure-diagnostic.js', 'daily-sync/meta-failure-evidence.js', 'domain/meta-spend-reconciliation.js', 'domain/meta-purchase-reconciliation.js', 'daily-sync/meta-mcp-residual-proof.js',
   'daily-sync/meta-review.js', 'daily-sync/meta-count-review.js', 'daily-sync/meta-mcp-capture.js', 'daily-sync/meta-mcp-purchase.js', 'daily-sync/meta-mcp-wire-reader.js',

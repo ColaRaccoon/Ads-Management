@@ -8,6 +8,9 @@ import {
   type DailyResults, checkDailyResults, dailyResultsQuery, moveSalesRange, refreshDailyResults,
   salesRangeError, salesReviewHref, salesSourceNotices
 } from "../apps/web/src/app/sales/daily-results";
+import {
+  productLabel, salesArrowDirection, shiftedSalesSearch, sortSalesProducts
+} from "../apps/web/src/app/sales/saved-sales-view";
 
 // Node also supplies BroadcastChannel. Close the session listener in this test process.
 after(() => {
@@ -59,6 +62,51 @@ test("saved sales dates preserve the selected period across calendar boundaries 
   assert.equal(salesRangeError({ from: "2026-10-01", to: "2026-12-31" }), null);
   assert.match(salesRangeError({ from: "2026-09-30", to: "2026-12-31" })!, /92/);
   assert.ok(salesRangeError({ from: "2026-02-29", to: "2026-03-01" }));
+});
+
+test("saved products sort in Korean then natural order without mutating the query cache", () => {
+  const rows = Object.freeze(["10개", "가방 10", "B", "2개", "A10", "한지", "A2", "나무", " 가방 2 ", "[가방 1]"]
+    .map((displayName, i) => ({ productId: String(i), product: { displayName }, marginKrw: i === 1 ? null : i })));
+  const sorted = sortSalesProducts(rows);
+  assert.deepEqual(sorted.map(productLabel), ["[가방 1]", "가방 2", "가방 10", "나무", "한지", "A2", "A10", "B", "2개", "10개"]);
+  assert.equal(sorted[2], rows[1]);
+  assert.equal(sorted[2].marginKrw, null);
+  assert.equal(productLabel({ product: { displayName: " ", name: "상품" }, productId: "fallback" }), "상품");
+  assert.equal(productLabel({ productId: "fallback" }), "fallback");
+});
+
+test("only unmodified arrow presses outside forms and dialogs navigate saved reports", () => {
+  const event = { key: "ArrowLeft", repeat: false, isComposing: false, defaultPrevented: false,
+    altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
+  const page = (focus = "", modal = false, selecting = false) => ({
+    activeElement: { closest: (selector: string) => focus && selector.split(",").includes(focus) },
+    querySelector: (selector: string) => modal && selector.includes('[role="dialog"]'),
+    getSelection: () => ({ isCollapsed: !selecting })
+  }) as unknown as Document;
+  assert.equal(salesArrowDirection(event, page()), -1);
+  assert.equal(salesArrowDirection({ ...event, key: "ArrowRight" }, page()), 1);
+  assert.equal(salesArrowDirection({ ...event, key: "ArrowDown" }, page()), null);
+  for (const flag of ["repeat", "isComposing", "defaultPrevented", "altKey", "ctrlKey", "metaKey", "shiftKey"]) {
+    assert.equal(salesArrowDirection({ ...event, [flag]: true }, page()), null);
+  }
+  for (const target of ["input", "textarea", "select", "form", "[contenteditable]", '[role="combobox"]', '[role="grid"]']) {
+    assert.equal(salesArrowDirection(event, page(target)), null);
+  }
+  assert.equal(salesArrowDirection(event, page("", true)), null);
+  assert.equal(salesArrowDirection(event, page("", false, true)), null);
+});
+
+test("rapid navigation uses the last URL, preserves query options and stops at today", () => {
+  const start = { from: "2026-12-31", to: "2026-12-31" };
+  const today = "2027-01-02";
+  const first = shiftedSalesSearch("?filter=keep", start, 1, today)!;
+  const second = shiftedSalesSearch(first, start, 1, today)!;
+  assert.equal(first, "?filter=keep&from=2027-01-01&to=2027-01-01");
+  assert.equal(second, "?filter=keep&from=2027-01-02&to=2027-01-02");
+  assert.equal(shiftedSalesSearch(second, start, 1, today), null);
+  assert.equal(shiftedSalesSearch(second, start, -1, today), first);
+  assert.equal(shiftedSalesSearch("?from=invalid", start, -1, today), null);
+  assert.equal(shiftedSalesSearch("?from=2026-12-30&to=2026-12-31", start, 1, today), "?from=2027-01-01&to=2027-01-02");
 });
 
 test("saved results reject other dates, duplicate days, and partial totals for missing days", () => {

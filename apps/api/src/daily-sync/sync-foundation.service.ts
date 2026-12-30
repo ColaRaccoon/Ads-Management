@@ -53,6 +53,7 @@ export type PublishCafe24Window = {
   windowStart?: Date; windowEnd?: Date;
   affectedDates: Array<{ orderDate: Date; policyVersion: number }>;
   daySnapshot?: boolean;
+  manualBaseline?: { lastSuccessRunId: string | null; primarySource: string };
   fetchedCount: number; pageCount: number; complete: boolean;
   checkpointValue?: string | null;
   // Changed orders may belong to dates outside the updatedAt window. The
@@ -117,6 +118,7 @@ export class SyncFoundationService {
     connectionId: string; fromDate: string; toDate: string; trigger: SyncTrigger;
     requestKey: string; actorUserId: string | null; reason?: string;
     recovery?: RecoveryTarget;
+    dispatchCafe24?: true;
   }) {
     assertEnabled();
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,255}$/.test(input.requestKey)) syncError("RUN_LIMIT_EXCEEDED", 400);
@@ -129,6 +131,9 @@ export class SyncFoundationService {
     const now = new Date();
     const { from, to, days } = parseDateRange(input.fromDate, input.toDate, now, connection.timeZone);
     const scope = { ...input, provider: connection.provider, timeZone: connection.timeZone };
+    if (input.dispatchCafe24 && (input.trigger !== SyncTrigger.MANUAL || !input.actorUserId ||
+        connection.provider !== SourceProvider.CAFE24 || connection.currencyCode !== "KRW" ||
+        connection.timeZone !== "Asia/Seoul")) syncError("ACCOUNT_SCOPE_MISMATCH");
     if (input.recovery) {
       if (input.trigger !== SyncTrigger.SCHEDULED || input.fromDate !== input.recovery.day ||
           input.toDate !== input.recovery.day || input.requestKey !== recoveryScope(input.recovery, connection, now).requestKey)
@@ -162,6 +167,15 @@ export class SyncFoundationService {
             syncError("RUN_LIMIT_EXCEEDED");
           return raced;
         }
+        if (input.dispatchCafe24) {
+          // The connection lock serializes duplicate submissions, including requests from another tab.
+          const active = await tx.syncRun.findFirst({ where: { connectionId: input.connectionId,
+            trigger: "MANUAL", nextAttemptAt: { not: null }, status: { in: ["QUEUED", "RUNNING"] } } });
+          if (active) {
+            if (active.fromDate.getTime() !== from.getTime()) syncError("LEASE_LOST");
+            return active;
+          }
+        }
         const overlapping = !input.recovery && input.trigger === SyncTrigger.SCHEDULED
           ? await tx.syncRun.findMany({ where: {
             connectionId: input.connectionId, trigger: SyncTrigger.SCHEDULED,
@@ -177,7 +191,8 @@ export class SyncFoundationService {
         const run = await tx.syncRun.create({ data: {
           connectionId: input.connectionId, trigger: input.trigger, requestKey: input.requestKey,
           fromDate: from, toDate: to, status: SyncRunStatus.QUEUED,
-          deadlineAt: null, actorUserId: input.actorUserId
+          deadlineAt: null, actorUserId: input.actorUserId,
+          ...(input.dispatchCafe24 ? { nextAttemptAt: new Date() } : {})
         } });
         const units = Array.from({ length: days }, (_, offset) => ({
           runId: run.id,
@@ -207,15 +222,22 @@ export class SyncFoundationService {
   }
 
   /** No timer/polling is installed. A later provider worker calls this explicitly. */
-  async claimRun(runId: string, invocationDeadlineAt?: number): Promise<ClaimedRun | null> {
+  async claimRun(runId: string, invocationDeadlineAt?: number, manualCafe24 = false, expectedAttempt?: number): Promise<ClaimedRun | null> {
     assertEnabled();
     const heavy = this.heavy.tryAcquire();
     if (!heavy) return null;
     try {
       const result = await this.prisma.$transaction(async (tx) => {
-        const run = await tx.syncRun.findUnique({ where: { id: runId } });
+        let run = await tx.syncRun.findUnique({ where: { id: runId } });
         if (!run || (run.status !== SyncRunStatus.QUEUED && run.status !== SyncRunStatus.PARTIAL)) return null;
-        await assertActiveConnection(tx, run.connectionId);
+        if (manualCafe24) {
+          await lockCanonicalConnection(tx, run.connectionId);
+          run = await tx.syncRun.findUnique({ where: { id: runId } });
+          if (!run || run.trigger !== "MANUAL" || !run.actorUserId || run.status !== "QUEUED" ||
+              run.attemptCount !== expectedAttempt || !run.nextAttemptAt || run.nextAttemptAt > new Date()) return null;
+        }
+        const provider = await assertActiveConnection(tx, run.connectionId);
+        if (manualCafe24 && provider !== "CAFE24") syncError("ACCOUNT_SCOPE_MISMATCH");
         const rows = await tx.$queryRaw<LeaseRow[]>(Prisma.sql`
           INSERT INTO "sync_leases" ("connection_id", "owner_run_id", "generation", "expires_at", "updated_at")
           VALUES (${run.connectionId}::uuid, ${run.id}::uuid, 1, clock_timestamp() + interval '2 minutes', clock_timestamp())
@@ -230,7 +252,7 @@ export class SyncFoundationService {
         if (!rows[0]) return null;
         await tx.syncRun.update({ where: { id: run.id }, data: {
           status: SyncRunStatus.RUNNING, startedAt: run.startedAt ?? new Date(),
-          attemptCount: { increment: 1 }, nextAttemptAt: null,
+          attemptCount: { increment: 1 }, nextAttemptAt: manualCafe24 ? new Date(Date.now() + 120_000) : null,
           deadlineAt: new Date(Math.min(Date.now() + MAX_RUN_MS, invocationDeadlineAt ?? Infinity))
         } });
         return { connectionId: run.connectionId, generation: rows[0].generation };
@@ -262,11 +284,13 @@ export class SyncFoundationService {
     }, { timeout: 5_000, maxWait: 2_000 });
   }
 
-  async beginScheduledUnit(claim: Pick<ClaimedRun, "runId" | "connectionId" | "generation">, unitKey: string) {
+  async beginScheduledUnit(claim: Pick<ClaimedRun, "runId" | "connectionId" | "generation">, unitKey: string, manualCafe24 = false) {
     return this.prisma.$transaction(async (tx) => {
       await assertFenced(tx, claim.connectionId, claim.runId, claim.generation);
       const run = await tx.syncRun.findUnique({ where: { id: claim.runId } });
-      if (!run || run.trigger !== SyncTrigger.SCHEDULED || run.status !== SyncRunStatus.RUNNING ||
+      if (!run || (manualCafe24 ? run.trigger !== "MANUAL" || !run.actorUserId || !run.nextAttemptAt ||
+          run.fromDate.getTime() !== run.toDate.getTime() || unitKey !== run.fromDate.toISOString().slice(0,10)
+          : run.trigger !== SyncTrigger.SCHEDULED) || run.status !== SyncRunStatus.RUNNING ||
           !run.deadlineAt || run.deadlineAt <= new Date()) syncError("LEASE_LOST");
       const started = await tx.runUnit.updateMany({ where: { runId: claim.runId, unitKey,
         status: { in: [RunUnitStatus.QUEUED, RunUnitStatus.FAILED] }, attempts: { lt: 3 } },
@@ -431,6 +455,14 @@ export class SyncFoundationService {
             (policy.primarySource !== SourceKind.API &&
               !(input.daySnapshot && policy.primarySource === SourceKind.CSV)))
           syncError("SOURCE_SELECTION_REQUIRED");
+        if (input.manualBaseline) {
+          const baseline = await tx.sourceCoverage.findUnique({ where: { connectionId_dataKind_metricDate: {
+            connectionId: run.connectionId, dataKind: SourceDataKind.CAFE24_ORDER, metricDate: item.orderDate
+          } }, select: { lastSuccessRunId: true } });
+          if (run.trigger !== "MANUAL" || policy.primarySource !== input.manualBaseline.primarySource ||
+              (baseline?.lastSuccessRunId ?? null) !== input.manualBaseline.lastSuccessRunId)
+            syncError("SOURCE_SELECTION_REQUIRED");
+        }
         if (policy.primarySource === SourceKind.CSV)
           shadowDates.add(item.orderDate.toISOString());
       }
@@ -515,7 +547,7 @@ export class SyncFoundationService {
       await assertFenced(tx, run.connectionId, run.id, input.generation);
       if (run.deadlineAt <= new Date()) syncError("RUN_LIMIT_EXCEEDED");
       return { published };
-    }, { timeout: 30_000, maxWait: 2_000 });
+    }, { timeout: input.manualBaseline ? 90_000 : 30_000, maxWait: 2_000 });
   }
 
   async failUnit(input: {
@@ -583,7 +615,8 @@ export class SyncFoundationService {
       await tx.syncRun.update({ where: { id: run.id }, data: {
         ...(receipt ? {rowsFetched:{increment:receipt.rows-unit.fetchedCount}} : {}),
         status: input.actionRequired ? SyncRunStatus.ACTION_REQUIRED : SyncRunStatus.RUNNING,
-        safeErrorCode: safeSyncCode(input.code), finishedAt: input.actionRequired ? now : null
+        safeErrorCode: safeSyncCode(input.code), finishedAt: input.actionRequired ? now : null,
+        ...(input.actionRequired && run.trigger === "MANUAL" ? { nextAttemptAt: null } : {})
       } });
       if (input.actionRequired && input.code === "PROVIDER_AUTH_REQUIRED") {
         await tx.sourceConnection.updateMany({ where: { id: run.connectionId, accessState: "READY" },
@@ -615,6 +648,26 @@ export class SyncFoundationService {
     }, { timeout: 5_000, maxWait: 2_000 });
   }
 
+  /** Yield an explicitly dispatched Cafe24 day. A successful chunk is not a failed or partial day. */
+  async yieldCafe24Day(claim: ClaimedRun, day: string, retry?: { code: string; delay: number }) {
+    return this.prisma.$transaction(async tx => {
+      await assertFenced(tx, claim.connectionId, claim.runId, claim.generation);
+      if (retry) {
+        const unit = await tx.runUnit.updateMany({ where: { runId: claim.runId, unitKey: day,
+          status: "RUNNING", attempts: { lt: 3 } }, data: { status: "QUEUED" } });
+        if (unit.count !== 1) syncError("LEASE_LOST");
+      }
+      const changed = await tx.syncRun.updateMany({ where: { id: claim.runId, connectionId: claim.connectionId,
+        status: "RUNNING", trigger: "MANUAL", nextAttemptAt: { not: null },
+        units: { some: { unitKey: day, status: "QUEUED" } } }, data: {
+        status: "QUEUED", nextAttemptAt: new Date(Date.now() + (retry?.delay ?? 0)),
+        safeErrorCode: retry ? safeSyncCode(retry.code) : null, deadlineAt: null
+      } });
+      if (changed.count !== 1) syncError("LEASE_LOST");
+      await releaseLease(tx, claim);
+    });
+  }
+
   async finishRun(claim: Pick<ClaimedRun, "runId" | "connectionId" | "generation">) {
     assertEnabled();
     return this.prisma.$transaction(async (tx) => {
@@ -633,7 +686,8 @@ export class SyncFoundationService {
       const pending = await tx.runUnit.count({ where: { runId: claim.runId, status: { not: RunUnitStatus.SUCCEEDED } } });
       const succeeded = await tx.runUnit.count({ where: { runId: claim.runId, status: RunUnitStatus.SUCCEEDED } });
       const checkpointed = await tx.runUnit.count({ where: { runId: claim.runId, checkpointValue: { not: null } } });
-      const finalStatus = pending ? (succeeded || checkpointed ? SyncRunStatus.PARTIAL : SyncRunStatus.FAILED) : SyncRunStatus.SUCCEEDED;
+      const resumable = checkpointed && !(run.trigger === "MANUAL" && run.nextAttemptAt);
+      const finalStatus = pending ? (succeeded || resumable ? SyncRunStatus.PARTIAL : SyncRunStatus.FAILED) : SyncRunStatus.SUCCEEDED;
       const finalErrorCode = pending ? run.safeErrorCode ?? "PARTIAL_PAGE" : null;
       await tx.syncRun.update({ where: { id: claim.runId }, data: {
         status: finalStatus,

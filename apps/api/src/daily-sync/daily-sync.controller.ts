@@ -16,7 +16,7 @@ import { MetaCredentialBindingService } from "./meta-credential-binding.service"
 import { MetaConnectionVerifierService } from "./meta-connection-verifier.service";
 import { Cafe24OauthService } from "./cafe24-oauth.service";
 import { Cafe24OrdersClient } from "./cafe24-orders.client";
-import { Cafe24SyncRunnerService } from "./cafe24-sync-runner.service";
+import { Cafe24ManualWorker } from "./cafe24-manual-worker.service";
 import { ScheduledSyncService } from "./scheduled-sync.service";
 import {Cafe24ScheduledBootstrapInput, Cafe24ConnectionRecoveryInput} from "./daily-sync.dto";
 import {bootstrapCafe24Scheduled,cafe24ScheduledBootstrapPreview} from "./cafe24-scheduled-bootstrap";
@@ -159,7 +159,7 @@ export class SourceConnectionsController {
 export class SyncRunsController {
   constructor(private readonly sync: SyncFoundationService, private readonly prisma: PrismaService,
     private readonly google: GoogleSyncRunnerService,
-    private readonly cafe24: Cafe24SyncRunnerService,
+    private readonly cafe24: Cafe24ManualWorker,
     private readonly meta: MetaSyncRunnerService,
     private readonly exchangeRates: ExchangeRatesService) {}
 
@@ -170,6 +170,19 @@ export class SyncRunsController {
     return this.sync.queueRun({ connectionId: body.connectionId,
       fromDate: body.fromDate, toDate: body.toDate, trigger: body.mode as SyncTrigger,
       requestKey: body.requestKey, actorUserId: actor.id, reason: body.reason });
+  }
+
+  @Post("cafe24-manual")
+  @RequirePermissions("imports.manage")
+  @HttpCode(HttpStatus.ACCEPTED)
+  manualCafe24(@Body() body: RunInput, @CurrentUser() actor: AuthenticatedUser) {
+    return this.cafe24.start(body, actor.id);
+  }
+
+  @Get("cafe24-manual/:id")
+  @RequirePermissions("imports.manage")
+  manualCafe24Progress(@Param() params: IdParam) {
+    return this.cafe24.progress(params.id);
   }
 
   @Get(":id")
@@ -204,8 +217,10 @@ export class SyncRunsController {
 
   @Post(":id/execute-cafe24")
   @RequirePermissions("imports.manage")
-  @HttpCode(HttpStatus.OK)
-  executeCafe24(@Param() params: IdParam) { return this.cafe24.execute(params.id); }
+  @HttpCode(HttpStatus.ACCEPTED)
+  executeCafe24(@Param() params: IdParam, @CurrentUser() actor: AuthenticatedUser) {
+    return this.cafe24.dispatch(params.id, actor.id);
+  }
 
   @Post(":id/execute-meta")
   @RequirePermissions("imports.manage")

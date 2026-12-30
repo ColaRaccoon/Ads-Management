@@ -24,6 +24,7 @@ import { Cafe24OauthService } from "./cafe24-oauth.service";
 import { Cafe24OrdersClient } from "./cafe24-orders.client";
 import { PrismaService } from "../common/prisma.service";
 import { Cafe24SyncRunnerService } from "./cafe24-sync-runner.service";
+import { Cafe24ManualWorker } from "./cafe24-manual-worker.service";
 import { ScheduledRecoveryService } from "./scheduled-recovery.service";
 import { ScheduledSyncService } from "./scheduled-sync.service";
 import { syncError } from "./sync-contract";
@@ -59,7 +60,7 @@ import { StoredGoogleTokenProvider, StoredMetaCredentialResolver } from "./store
     }, inject: [MetaAdsClient] },
     MetaSyncRunnerService, MetaCredentialBindingService, MetaConnectionVerifierService,
     { provide: MetaCredentialResolver, useFactory: (store: ProviderCredentialStore) => new StoredMetaCredentialResolver(store), inject: [ProviderCredentialStore] },
-    Cafe24SyncRunnerService,
+    Cafe24SyncRunnerService, Cafe24ManualWorker,
     { provide: Cafe24OauthService,
       useFactory: (prisma: PrismaService, vault: CredentialVault) =>
         new Cafe24OauthService(prisma, vault), inject: [PrismaService, CredentialVault] },

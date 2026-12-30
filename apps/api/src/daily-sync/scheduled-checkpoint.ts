@@ -52,12 +52,14 @@ export async function saveScheduledCheckpoint(prisma: PrismaService, claim: Clai
         (run_id, unit_key, ciphertext, iv, auth_tag, expires_at)
         VALUES (${claim.runId}::uuid, ${unitKey}, ${ciphertext}, ${iv}, ${tag}, clock_timestamp() + interval '2 hours')
         ON CONFLICT (run_id, unit_key) DO UPDATE SET ciphertext = EXCLUDED.ciphertext,
-        iv = EXCLUDED.iv, auth_tag = EXCLUDED.auth_tag, revision = sync_unit_checkpoints.revision + 1`);
+        iv = EXCLUDED.iv, auth_tag = EXCLUDED.auth_tag, revision = sync_unit_checkpoints.revision + 1,
+        expires_at = CASE WHEN ${run.trigger === "MANUAL" && !!state.manual}
+          THEN EXCLUDED.expires_at ELSE sync_unit_checkpoints.expires_at END`);
       await tx.runUnit.update({ where: { runId_unitKey: { runId: claim.runId, unitKey } },
         data: { status: "QUEUED", attempts: 0, checkpointValue: createHash("sha256").update(ciphertext).digest("hex") } });
       await tx.syncRun.update({ where: { id: claim.runId }, data: { safeErrorCode: null } });
       if (run.deadlineAt <= new Date()) syncError("LEASE_LOST");
-    }, { timeout: 5_000, maxWait: 2_000 });
+    }, { timeout: state.manual ? 15_000 : 5_000, maxWait: 2_000 });
   } finally { material.fill(0); plaintext.fill(0); }
 }
 export async function removeScheduledCheckpoint(prisma: PrismaService, runId: string, unitKey: string) {

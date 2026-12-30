@@ -17,7 +17,7 @@ export class Cafe24SyncRunnerService {
     private readonly client: Cafe24OrdersClient,
     private readonly writer: Cafe24CanonicalWriterService) {}
 
-  async execute(runId: string, options?: { maxUnits: number; deadlineAt: number }) {
+  async execute(runId: string, options?: { maxUnits: number; deadlineAt: number; manualCafe24?: true }) {
     const run = await this.prisma.syncRun.findUnique({ where: { id: runId },
       include: { connection: true, units: { orderBy: { unitKey: "asc" } } } });
     if (!run || run.connection.provider !== "CAFE24" ||
@@ -31,7 +31,10 @@ export class Cafe24SyncRunnerService {
     if (run.fromDate.getTime() !== run.toDate.getTime() || run.units.length !== 1 ||
         run.units[0].unitKey !== run.fromDate.toISOString().slice(0, 10))
       syncError("RUN_LIMIT_EXCEEDED");
-    const claim = await this.foundation.claimRun(runId, options?.deadlineAt);
+    const manual = !!options?.manualCafe24;
+    if (manual && (run.trigger !== "MANUAL" || !run.actorUserId || !run.nextAttemptAt))
+      syncError("ACCOUNT_SCOPE_MISMATCH");
+    const claim = await this.foundation.claimRun(runId, options?.deadlineAt, manual, run.attemptCount);
     if (!claim) syncError("LEASE_LOST");
     let leaseLost = false;
     let renewing = false;
@@ -49,7 +52,7 @@ export class Cafe24SyncRunnerService {
         if (unit.status === "SUCCEEDED" || options && unit.attempts >= 3) continue;
         if (options && processed >= options.maxUnits) break;
         processed += 1;
-        if (options) await this.foundation.beginScheduledUnit(claim, unit.unitKey);
+        if (options) await this.foundation.beginScheduledUnit(claim, unit.unitKey, manual);
         if (leaseLost) syncError("LEASE_LOST");
         const day = unit.unitKey;
         const metricDate = new Date(`${day}T00:00:00.000Z`);
@@ -63,18 +66,46 @@ export class Cafe24SyncRunnerService {
           } });
           if (!policy || (policy.primarySource !== SourceKind.API &&
               policy.primarySource !== SourceKind.CSV)) syncError("SOURCE_SELECTION_REQUIRED");
-          const chunk = options ? await this.client.fetchScheduledChunk(claim.connectionId, day, deadlineAt,
-            await loadScheduledCheckpoint(this.prisma, claim, day)) : null;
-          if (chunk && !chunk.snapshot) {
+          const saved = options ? await loadScheduledCheckpoint(this.prisma, claim, day) : null;
+          if (manual && unit.checkpointValue && !saved) syncError("RECONCILIATION_FAILED");
+          const baseline = manual ? saved?.manual ?? {
+            policyVersion: policy.version, primarySource: policy.primarySource,
+            lastSuccessRunId: (await this.prisma.sourceCoverage.findUnique({ where: {
+              connectionId_dataKind_metricDate: { connectionId: claim.connectionId,
+                dataKind: "CAFE24_ORDER", metricDate }
+            }, select: { lastSuccessRunId: true } }))?.lastSuccessRunId ?? null,
+            verifiedAt: undefined
+          } : undefined;
+          if (baseline && (policy.version !== baseline.policyVersion || policy.primarySource !== baseline.primarySource))
+            syncError("SOURCE_SELECTION_REQUIRED");
+          const alreadyVerified = saved?.stage === "READY";
+          const chunk = options ? await this.client.fetchScheduledChunk(claim.connectionId, day, deadlineAt, saved) : null;
+          if (chunk && baseline) {
+            chunk.state.manual = baseline;
+            if (chunk.snapshot && !alreadyVerified) baseline.verifiedAt = chunk.snapshot.fetchedAt.toISOString();
+          }
+          // A verified result gets its own durable boundary. Publishing uses a fresh
+          // invocation and can be retried without fetching any order details again.
+          if (chunk && (!chunk.snapshot || (manual && !alreadyVerified))) {
             await saveScheduledCheckpoint(this.prisma, claim, day, chunk.state);
+            if (manual) {
+              await this.foundation.yieldCafe24Day(claim, day);
+              return { id: runId, status: SyncRunStatus.QUEUED, rowsFetched: 0, rowsPublished: 0, safeErrorCode: null };
+            }
             break;
           }
           const snapshot = chunk?.snapshot ?? await this.client.fetchDaySnapshot(claim.connectionId, day, deadlineAt);
           if (leaseLost) syncError("LEASE_LOST");
+          if (manual) {
+            clearInterval(timer);
+            if (deadlineAt - Date.now() < 100_000 || !await this.foundation.renewLease(claim)) syncError("LEASE_LOST");
+          }
           await this.writer.publishCafe24Day({ connectionId: claim.connectionId, runId,
             generation: claim.generation, metricDate, pageCount: snapshot.pageCount,
             policyVersion: policy.version, checkpointValue: snapshot.checkpointValue,
-            completeDaySnapshot: true, fetchedAt: snapshot.fetchedAt, orders: snapshot.orders });
+            ...(baseline ? { manualBaseline: baseline } : {}),
+            completeDaySnapshot: true, fetchedAt: baseline?.verifiedAt ? new Date(baseline.verifiedAt) : snapshot.fetchedAt,
+            orders: snapshot.orders });
           // Cleanup must not demote a committed successful publish. A retained
           // encrypted row expires and is removed on the next account wake.
           if (options) await removeScheduledCheckpoint(this.prisma, runId, day).catch(() => undefined);
@@ -96,6 +127,13 @@ export class Cafe24SyncRunnerService {
                 candidateDiagnostic === "CAFE24_EVIDENCE_APP_VERSION"))
             ? candidateDiagnostic : null;
           if (code === "LEASE_LOST") throw error;
+          if (manual && unit.attempts < 2 &&
+              (code === "PROVIDER_UNAVAILABLE" || code === "PROVIDER_RATE_LIMITED" || code === "PARTIAL_PAGE" ||
+                (code === "RUN_LIMIT_EXCEEDED" && Date.now() > deadlineAt - 25_000))) {
+            const delay = Math.max(30_000 * (unit.attempts + 1), Math.min(3_600_000, failure?.retryAfterMs ?? 0));
+            await this.foundation.yieldCafe24Day(claim, day, { code, delay });
+            return { id: runId, status: SyncRunStatus.QUEUED, rowsFetched: 0, rowsPublished: 0, safeErrorCode: code };
+          }
           const actionRequired = ["CHECKPOINT_CONFIGURATION_REQUIRED", "PROVIDER_AUTH_REQUIRED", "FIELD_UNSUPPORTED",
             "ACCOUNT_SCOPE_MISMATCH", "CURRENCY_MISMATCH", "TIMEZONE_MISMATCH",
             "SOURCE_SELECTION_REQUIRED", "RECONCILIATION_FAILED", "PROVIDER_VERSION_UNVERIFIED"].includes(code);

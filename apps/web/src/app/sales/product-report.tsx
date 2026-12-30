@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { Download } from "lucide-react";
-import { DataTable } from "@/components/data-table";
+import { DataTable, type Column } from "@/components/data-table";
 import type { XlsxCell } from "@/lib/xlsx";
 import type { DateRange } from "@/lib/date-range";
 import { type CouponAggregateStatus, couponAggregateLabel, salesExcelDataLastRow } from "@/lib/cafe24-coupon";
 import type { SalesProductPerformance, SalesProductRow, SalesProductTotals } from "./daily-results";
+import { productLabel } from "./saved-sales-view";
 import styles from "./sales.module.css";
 
 const successSummaryStyle = {
@@ -64,7 +65,19 @@ export function SalesSummary({ summary }: Pick<SalesProductPerformance, "summary
   );
 }
 
-export function SalesProductTable({ rows: productRows, totals: productTotals, summary }: ReportProps) {
+const couponStatusColumn: Column<SalesProductRow> = {
+  key: "couponStatus",
+  header: "쿠폰 상태",
+  render: (row) => row.couponStatus === "NO_COUPON" ? <CouponAggregateBadge status={row.couponStatus} /> :
+    <details className={styles.coupon}>
+      <summary><CouponAggregateBadge status={row.couponStatus} /></summary>
+      {couponCountSummary(row)}
+    </details>
+};
+
+export function SalesProductTable({
+  rows: productRows, totals: productTotals, summary, showCouponStatus = true
+}: ReportProps & { showCouponStatus?: boolean }) {
   return (
     <DataTable<SalesProductRow>
       rows={productRows}
@@ -83,17 +96,17 @@ export function SalesProductTable({ rows: productRows, totals: productTotals, su
             <td>{money(productTotals.marginKrw)}</td>
             <td>{ratio(productTotals.roas)}</td>
             <td>{money(productTotals.cpaKrw)}</td>
-            <td>
+            {showCouponStatus && <td>
               <details className={styles.coupon}>
                 <summary>전체 내역</summary>
                 {couponCountSummary(summary)}
               </details>
-            </td>
+            </td>}
           </tr>
         ) : undefined
       }
       columns={[
-        { key: "product", header: "제품", render: (row) => row.product?.displayName ?? row.product?.name ?? row.productId },
+        { key: "product", header: "제품", render: productLabel },
         { key: "qty", header: "수량", render: (row) => number(row.quantity) },
         { key: "revenue", header: "매출", render: (row) => money(row.revenueKrw) },
         { key: "coupon", header: "쿠폰 차감", render: (row) => money(row.couponDeductionKrw) },
@@ -103,17 +116,7 @@ export function SalesProductTable({ rows: productRows, totals: productTotals, su
         { key: "margin", header: "최종 순마진", render: (row) => money(row.marginKrw) },
         { key: "roas", header: "광고수익률", render: (row) => ratio(row.roas) },
         { key: "cpa", header: "전환당 비용", render: (row) => money(row.cpaKrw) },
-        {
-          key: "couponStatus",
-          header: "쿠폰 상태",
-          render: (row) => (
-            row.couponStatus === "NO_COUPON" ? <CouponAggregateBadge status={row.couponStatus} /> :
-              <details className={styles.coupon}>
-                <summary><CouponAggregateBadge status={row.couponStatus} /></summary>
-                {couponCountSummary(row)}
-              </details>
-          )
-        }
+        ...(showCouponStatus ? [couponStatusColumn] : [])
       ]}
     />
   );
@@ -280,10 +283,6 @@ export function toFiniteNumber(value: unknown) {
   }
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function productLabel(row: SalesProductRow) {
-  return row.product?.displayName ?? row.product?.name ?? row.productId;
 }
 
 export function money(value: unknown) {
