@@ -32,11 +32,14 @@ RUN npm prune --omit=dev --legacy-peer-deps --workspace @meta-ads-performance/ap
   && find apps/web/.next/static/media -type f -name 'daily-products-xlsx.worker.*.ts' -delete
 
 FROM c7
+# Railway CLI uploads have no GitHub metadata. Use the verified checkout SHA
+# for direct uploads and prefer Railway's source SHA for connected builds.
+ARG DIRECT_UPLOAD_GIT_SHA
 ARG RAILWAY_GIT_COMMIT_SHA
-RUN node -e 'if(!/^[a-f0-9]{40}$/.test(process.argv[1])) throw Error("Release commit required")' "${RAILWAY_GIT_COMMIT_SHA}"
-ENV IMAGE_RELEASE_GIT_SHA=${RAILWAY_GIT_COMMIT_SHA}
-ENV RELEASE_GIT_SHA=${RAILWAY_GIT_COMMIT_SHA}
-LABEL org.opencontainers.image.revision=${RAILWAY_GIT_COMMIT_SHA}
+ENV IMAGE_RELEASE_GIT_SHA=${RAILWAY_GIT_COMMIT_SHA:-${DIRECT_UPLOAD_GIT_SHA}}
+RUN node -e 'if(!/^[a-f0-9]{40}$/.test(process.argv[1])) throw Error("Release commit required")' "${IMAGE_RELEASE_GIT_SHA}"
+ENV RELEASE_GIT_SHA=${IMAGE_RELEASE_GIT_SHA}
+LABEL org.opencontainers.image.revision=${IMAGE_RELEASE_GIT_SHA}
 USER root
 # Remove stale modules and Next output before installing this exact lockfile build.
 RUN rm -rf /srv/app/node_modules /srv/app/apps/web /srv/app/apps/api/dist
