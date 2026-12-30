@@ -433,7 +433,8 @@ export class SalesMetricsService {
             { uploadBatchId: null, source: SourceKind.API }
           ],
           orderDate: { gte: range.fromDate, lte: range.toDate },
-          productId: null,
+          // Keep the detail list aligned with activeLineProductId in the sales summary.
+          AND: [{ OR: [{ productId: null }, { product: { is: { isActive: false } } }] }],
           validationStatus: { not: RowValidationStatus.ERROR }
         },
         take: 500,
@@ -441,10 +442,27 @@ export class SalesMetricsService {
         orderBy: [{ orderDate: "desc" }, { rowNumber: "asc" }, { id: "asc" }],
         include: { batch: true }
       });
+      // A page of unmatched CSV rows can omit every API row for the same day.
+      // Supply real API day keys to the source policy, without returning matched orders.
+      const csvDays = new Map<string, { connectionId: string; orderDate: Date }>();
+      if (process.env.DAILY_SYNC_FEATURE_ENABLED === "true") {
+        for (const { source, connectionId, orderDate } of candidates) {
+          if (source === SourceKind.CSV && connectionId && orderDate) {
+            csvDays.set(`${connectionId}:${orderDate.getTime()}`, { connectionId, orderDate });
+          }
+        }
+      }
+      const apiDays = csvDays.size ? await this.prisma.cafe24OrderLine.groupBy({
+        by: ["connectionId", "orderDate", "source"],
+        where: {
+          source: SourceKind.API, isCurrent: true, uploadBatchId: null,
+          validationStatus: { not: RowValidationStatus.ERROR }, OR: [...csvDays.values()]
+        }
+      }) : [];
       const visible = await selectCurrentSourceRows(
-        this.prisma, SourceDataKind.CAFE24_ORDER, candidates, (row) => row.orderDate
+        this.prisma, SourceDataKind.CAFE24_ORDER, [...candidates, ...apiDays], (row) => row.orderDate
       );
-      selected.push(...visible);
+      selected.push(...visible.filter((row): row is UnmatchedCafe24Line => "id" in row));
       const last = candidates.at(-1)?.id;
       if (candidates.length < 500 || !last || last === cursor) break;
       cursor = last;

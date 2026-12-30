@@ -4,6 +4,9 @@
   --collection-columns: minmax(165px, 1fr) minmax(210px, 1.1fr) minmax(280px, 1.25fr) 100px;
 }
 .workspace :global(.page-title) { margin-bottom: 10px; align-items: center; }
+.review { margin-bottom: 10px; scroll-margin-top: 80px; border-left: 3px solid var(--brand); }
+.review :global(.table-wrap) { max-height: 420px; }
+.review :global(.warning-strip) { margin-top: 10px; }
 .workspace :global(.page-title h1) { font-size: 21px; }
 .workspace :global(.button), .workspace :global(.input), .workspace :global(.select) {
   min-height: 30px; padding: 5px 8px; font-size: 12px;

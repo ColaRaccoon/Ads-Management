@@ -33,6 +33,8 @@ if (profile === 'reporting') {
   expected.add('daily-sync/cafe24-option-projection.js');
   // Reviewed additive worker entry reuses the native sales/coupon calculators; HTTP formulas remain unchanged.
   expected.add('sales/sales-metrics.service.js');
+  for (const name of ['sales/sales-metrics.controller.js', 'sales/sales.module.js', 'sales/daily-sales.service.js',
+    'sales/daily-sales-inputs.js', 'sales/daily-sales-presentation.js']) expected.add(name);
   expected.add('common/source-read-policy.js');
   expected.add('common/api-exception.filter.js');
   expected.add('common/prisma.service.js');

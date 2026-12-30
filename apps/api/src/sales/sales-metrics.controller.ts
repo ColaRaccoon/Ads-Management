@@ -1,6 +1,9 @@
-import { Controller, Get, Query } from "@nestjs/common";
+import { Controller, Get, HttpCode, Post, Query } from "@nestjs/common";
+import { DailySalesService } from "./daily-sales.service";
+import { DateRangeQueryDto } from "../validation/transport-validation";
+import { AuthenticatedUser } from "../auth/auth.types";
 import { SalesMetricsService } from "./sales-metrics.service";
-import { RequirePermissions } from "../auth/route-decorators";
+import { CurrentUser, RequirePermissions } from "../auth/route-decorators";
 import {
   Cafe24UnmatchedQueryDto,
   CouponMatchesQueryDto,
@@ -9,7 +12,20 @@ import {
 
 @Controller("sales")
 export class SalesMetricsController {
-  constructor(private readonly salesMetricsService: SalesMetricsService) {}
+  constructor(private readonly salesMetricsService: SalesMetricsService, private readonly daily: DailySalesService) {}
+
+  @Get("daily-results")
+  @RequirePermissions("data.read")
+  dailyResults(@Query() query: DateRangeQueryDto) {
+    return this.daily.read(query);
+  }
+
+  @Post("daily-results/refresh")
+  @HttpCode(202)
+  @RequirePermissions("imports.manage")
+  refreshDailyResults(@Query() query: DateRangeQueryDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.daily.refresh(query, actor.id);
+  }
 
   @Get("product-performance")
   @RequirePermissions("data.read")

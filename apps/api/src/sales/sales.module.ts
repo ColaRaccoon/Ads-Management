@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { DailySalesService } from "./daily-sales.service";
 import { ExchangeRatesModule } from "../exchange-rates/exchange-rates.module";
 import { Cafe24CouponRulesController } from "./cafe24-coupon-rules.controller";
 import { Cafe24CouponRulesService } from "./cafe24-coupon-rules.service";
@@ -10,7 +11,7 @@ import { SalesMetricsService } from "./sales-metrics.service";
 @Module({
   imports: [ExchangeRatesModule],
   controllers: [Cafe24UploadsController, Cafe24CouponRulesController, SalesMetricsController],
-  providers: [Cafe24UploadsService, Cafe24CouponRulesService, SalesMetricsService],
+  providers: [Cafe24UploadsService, Cafe24CouponRulesService, SalesMetricsService, DailySalesService],
   exports: [Cafe24UploadsService, Cafe24CouponRulesService, SalesMetricsService]
 })
 export class SalesModule {}

@@ -87,6 +87,8 @@ const reviewedCoupang = ['coupang/coupang.service.js', 'coupang/coupang-native-r
   'domain/coupang-product-matcher.js', 'domain/coupang-product-matcher.test.js',
   'domain/coupang-mapping-review.js', 'domain/coupang-mapping-review.test.js',
   'domain/coupang-profit-pipeline.js', 'domain/coupang-profit-pipeline.test.js', 'sales/sales-metrics.service.js',
+  'sales/sales-metrics.controller.js', 'sales/sales.module.js', 'sales/daily-sales.service.js',
+    'sales/daily-sales-inputs.js', 'sales/daily-sales-presentation.js',
   'domain/cafe24-coupon-line-allocation.js', 'domain/cafe24-coupon-line-allocation.test.js'];
 const preserved = ['metrics/metrics.service.js', 'domain/cafe24-sales-calculator.js',
   'coupang/coupang-daily-report-filter.js', 'domain/margin-calculator.js'];

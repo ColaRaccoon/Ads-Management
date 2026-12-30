@@ -455,18 +455,22 @@ export class Cafe24UploadsService {
       let productId: string | null = null;
       let cafe24ProductRuleId: string | null = null;
       let matchSource: MatchSource = MatchSource.UNMATCHED;
-      let validationStatus: RowValidationStatus = retainedIssues.length > 0
-        ? RowValidationStatus.WARNING : RowValidationStatus.VALID;
+      // API coverage accepts only the canonical VALID/RULE and UNMATCHED/UNMATCHED
+      // pairs. Keep warnings in validationErrors without invalidating the day.
+      const apiLine = line.source === SourceKind.API;
+      let validationStatus: RowValidationStatus;
       if (match.reason === "MATCHED") {
         productId = match.productId;
         cafe24ProductRuleId = match.matchRuleId;
         matchSource = MatchSource.RULE;
+        validationStatus = !apiLine && retainedIssues.length > 0
+          ? RowValidationStatus.WARNING : RowValidationStatus.VALID;
         matchedCount += 1;
       } else if (match.reason === "AMBIGUOUS_MATCH") {
         matchIssues.push({ columnName: null, errorCode: "CAFE24_PRODUCT_AMBIGUOUS",
           message: "Cafe24 order line matched more than one active rule.",
           rawValue: match.candidates.join(", "), severity: "WARNING" });
-        validationStatus = RowValidationStatus.WARNING;
+        validationStatus = apiLine ? RowValidationStatus.UNMATCHED : RowValidationStatus.WARNING;
         ambiguousCount += 1;
       } else {
         matchIssues.push({ columnName: null, errorCode: "CAFE24_PRODUCT_UNMATCHED",

@@ -1171,6 +1171,22 @@ model Cafe24UploadBatch {
   @@map("cafe24_upload_batches")
 }
 
+// Only display-ready product aggregates are retained here, never individual orders.
+model Cafe24DailyResult {
+  businessDate DateTime  @id @map("business_date") @db.Date
+  inputKey     String?   @map("input_key")
+  state        String    @default("PENDING") @db.VarChar(12)
+  attempts     Int       @default(0)
+  manual       Boolean   @default(false)
+  queuedAt     DateTime  @default(now()) @map("queued_at") @db.Timestamptz(3)
+  retryAt      DateTime? @map("retry_at") @db.Timestamptz(3)
+  savedAt      DateTime? @map("saved_at") @db.Timestamptz(3)
+  issues       String[]  @default([])
+  payload      Json?
+
+  @@map("cafe24_daily_results")
+}
+
 model Cafe24OrderLine {
   id                  String              @id @default(uuid()) @db.Uuid
   uploadBatchId       String?             @map("upload_batch_id") @db.Uuid
