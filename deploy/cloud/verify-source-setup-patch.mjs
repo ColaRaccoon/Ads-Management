@@ -26,6 +26,7 @@ if (profile === 'reporting') {
     expected.add(`daily-sync/${name}.js`);
   expected.add('daily-sync/cafe24-scheduled-chunk.js');
   expected.add('daily-sync/cafe24-manual-worker.service.js');
+  expected.add('daily-sync/cafe24-orders.client.js');
   expected.add('daily-sync/meta-day-preload.js');
   expected.add('daily-sync/meta-day-batch.js');
   // Bounded, admin-only option-shape diagnostics; no provider values or writes.

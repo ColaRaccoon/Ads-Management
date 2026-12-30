@@ -1,4 +1,4 @@
-import { normalizeCafe24Order } from "./cafe24-order-adapter";
+import { cafe24SaleProjection, normalizeCafe24Order } from "./cafe24-order-adapter";
 import { ProviderFailure } from "./bounded-request";
 import { withCafe24Diagnostic } from "./cafe24-failure-diagnostic";
 import { identifier, orderDay, record, CAFE24_PAGE_LIMIT } from "./cafe24-order-preflight.client";
@@ -7,7 +7,7 @@ import { assertCafe24RawAllItemsV1Evidence, cafe24PaymentMethodCsvMap,
 
 const ORDER_FIELDS = ["order_id", "shop_no", "order_date", "updated_date", "payment_amount", "order_price_amount",
   "actual_order_amount", "initial_order_amount", "payment_method", "order_status", "currency"];
-const ITEM_FIELDS = ["order_item_code", "product_no", "product_name", "option_value", "quantity", "product_price", "order_status"];
+const ITEM_FIELDS = ["order_item_code", "product_no", "product_name", "option_value", "quantity", "product_price", "order_status", "claim_code"];
 export type Cafe24ChunkState = { version: 1; connectionId: string; day: string; startedAt: string;
   stage: "LIST_FIRST" | "ITEMS_FIRST" | "LIST_VERIFY" | "ITEMS_VERIFY" | "READY";
   manual?: { policyVersion: number; primarySource: string; lastSuccessRunId: string | null; verifiedAt?: string };
@@ -128,12 +128,12 @@ export async function cafe24Chunk(input: { connectionId: string; mallId: string;
       if (!Array.isArray(items) || items.length === 0 || items.length >= CAFE24_PAGE_LIMIT)
         throw new ProviderFailure("PARTIAL_PAGE", false);
       const selected = items.map((item) => withCafe24Diagnostic("CAFE24_FIELD_ITEM_SHAPE", () => project(item, ITEM_FIELDS)));
-      const current = normalize(row, selected, new Map());
+      const current = cafe24SaleProjection(normalize(row, selected, new Map()), selected);
       if (state.stage === "ITEMS_FIRST") state.items[state.cursor] = selected;
       else {
-        const prior = normalize(row, state.items[state.cursor], new Map());
-        const view = (lines: typeof current) => JSON.stringify([...lines].sort((a, b) => a.lineOrderNo.localeCompare(b.lineOrderNo)));
-        if (view(prior) !== view(current)) return restartVerification();
+        const saved = state.items[state.cursor];
+        const prior = cafe24SaleProjection(normalize(row, saved, new Map()), saved);
+        if (prior.signature !== current.signature) return restartVerification();
         state.verifiedItems++;
       }
       state.cursor++; reads++;
@@ -147,7 +147,10 @@ export async function cafe24Chunk(input: { connectionId: string; mallId: string;
   if (state.verifiedItems !== state.count || state.items.length !== state.count || state.second.length !== state.count)
     throw new ProviderFailure("RECONCILIATION_FAILED", false);
   const origins = new Map<string, string>();
-  const orders = state.first.flatMap((row, index) => normalize(row, state.items[index], origins));
+  if (state.items.reduce((total,items) => total + items.length,0) > PAGE_ROW_LIMITS.CAFE24_ORDER)
+    throw new ProviderFailure("RUN_LIMIT_EXCEEDED", false);
+  const orders = state.first.flatMap((row, index) =>
+    cafe24SaleProjection(normalize(row, state.items[index], origins), state.items[index]).lines);
   if (orders.length > PAGE_ROW_LIMITS.CAFE24_ORDER) throw new ProviderFailure("RUN_LIMIT_EXCEEDED", false);
   return { state, snapshot: { orders, orderCount: state.count, pageCount: state.pages,
     fetchedAt: new Date(now()), checkpointValue: null } };

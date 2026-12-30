@@ -191,7 +191,7 @@ export function assertCafe24OptionProjectionDayEvidence(day: string,
   assertCafe24SellerOptionsEvidence(env, now);
 }
 
-/** Known C/R and explicitly approved E00 lines use the reviewed v1 all-items inclusion projection.
+/** Known C/R and explicitly approved exchange lines require reviewed all-items input.
  * The client/writer also require the explicit status set, full snapshot and mapping. */
 export function assertCafe24RawAllItemsV1Evidence(day: string,
   env: NodeJS.ProcessEnv = process.env, now = new Date()) {
@@ -203,11 +203,11 @@ export function assertCafe24RawAllItemsV1Evidence(day: string,
 
 /** The exact item-status set is configuration evidence for the v1 line projection. */
 export function isCafe24V1ItemStatusCode(value: string) {
-  return /^(?:[NCR][0-9]{2}|E00)$/.test(value);
+  return /^(?:[NCR][0-9]{2}|E00|E40)$/.test(value);
 }
 
 export function requiresCafe24RawAllItemsEvidence(value: string | null | undefined) {
-  return value === "E00" || /^[CR][0-9]{2}$/.test(value ?? "");
+  return value === "E00" || value === "E40" || /^[CR][0-9]{2}$/.test(value ?? "");
 }
 
 export function verifiedCafe24V1Statuses(env: NodeJS.ProcessEnv = process.env) {

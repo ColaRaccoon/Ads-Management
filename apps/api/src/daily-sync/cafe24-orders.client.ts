@@ -1,7 +1,7 @@
 import { cafe24Chunk, Cafe24ChunkState } from "./cafe24-scheduled-chunk";
 import { Injectable } from "@nestjs/common";
 import { SourceDataKind } from "@prisma/client";
-import { normalizeCafe24Order } from "./cafe24-order-adapter";
+import { cafe24SaleProjection, normalizeCafe24Order } from "./cafe24-order-adapter";
 import { collectBoundedPages, ProviderFailure } from "./bounded-request";
 import { accountAllowlist, accountKey } from "./source-connections.service";
 import { assertCafe24AppVersionEvidence, assertEnabled, PAGE_ROW_LIMITS,
@@ -40,7 +40,7 @@ export class Cafe24OrdersClient extends Cafe24OrderPreflightClient {
       }, items: async (orderId) => {
         const url = new URL(`https://${connection.externalAccountId}.cafe24api.com/api/v2/admin/orders/${orderId}/items`);
         url.searchParams.set("shop_no", shopNo);
-        url.searchParams.set("fields", "order_item_code,product_no,product_name,option_value,quantity,product_price,order_status");
+        url.searchParams.set("fields", "order_item_code,product_no,product_name,option_value,quantity,product_price,order_status,claim_code");
         const items = record((await this.getJson(url, access, deadlineAt)).body).items;
         if (!Array.isArray(items)) throw new ProviderFailure("PARTIAL_PAGE", false);
         return items;
@@ -113,7 +113,7 @@ export class Cafe24OrdersClient extends Cafe24OrderPreflightClient {
       const orderId = withCafe24Diagnostic("CAFE24_FIELD_ORDER_ID", () => identifier(order.order_id));
       const url = new URL(`https://${connection.externalAccountId}.cafe24api.com/api/v2/admin/orders/${orderId}/items`);
       url.searchParams.set("shop_no", shopNo);
-      url.searchParams.set("fields", "order_item_code,product_no,product_name,option_value,quantity,product_price,order_status");
+      url.searchParams.set("fields", "order_item_code,product_no,product_name,option_value,quantity,product_price,order_status,claim_code");
       await paceItem();
       const { body } = await this.getJson(url, access, deadlineAt);
       const items = withCafe24Diagnostic("CAFE24_FIELD_ITEM_SHAPE", () => record(body)).items;
@@ -136,8 +136,9 @@ export class Cafe24OrdersClient extends Cafe24OrderPreflightClient {
           !approvedStatuses.has(line.lineStatus ?? "")))
         throw new ProviderFailure("FIELD_UNSUPPORTED", false, null, null,
           "CAFE24_STATUS_APPROVAL_MISMATCH");
-      firstItemViews.set(orderId, lineView(lines));
-      return lines;
+      const sale = cafe24SaleProjection(lines, items);
+      firstItemViews.set(orderId, sale.signature);
+      return sale.lines;
     });
     const normalized = firstLines.flat();
     if (normalized.length > PAGE_ROW_LIMITS.CAFE24_ORDER)
@@ -187,7 +188,7 @@ export class Cafe24OrdersClient extends Cafe24OrderPreflightClient {
       const orderId = withCafe24Diagnostic("CAFE24_FIELD_ORDER_ID", () => identifier(order.order_id));
       const url = new URL(`https://${connection.externalAccountId}.cafe24api.com/api/v2/admin/orders/${orderId}/items`);
       url.searchParams.set("shop_no", shopNo);
-      url.searchParams.set("fields", "order_item_code,product_no,product_name,option_value,quantity,product_price,order_status");
+      url.searchParams.set("fields", "order_item_code,product_no,product_name,option_value,quantity,product_price,order_status,claim_code");
       await paceItem();
       const { body } = await this.getJson(url, access, deadlineAt);
       const items = withCafe24Diagnostic("CAFE24_FIELD_ITEM_SHAPE", () => record(body)).items;
@@ -198,7 +199,7 @@ export class Cafe24OrdersClient extends Cafe24OrderPreflightClient {
         csvOptionEvidence: { mallId: connection.externalAccountId, shopKey: connection.shopKey },
         compositionOrigins, paymentMethodCsvLabels
       });
-      if (lineView(lines) !== firstItemViews.get(orderId))
+      if (cafe24SaleProjection(lines, items).signature !== firstItemViews.get(orderId))
         throw new ProviderFailure("RECONCILIATION_FAILED", false);
       return null;
     });
@@ -235,9 +236,3 @@ function listingSignature(row: Record<string, unknown>) {
     row.payment_method ?? null, row.order_status ?? null, row.currency
   ]);
 }
-
-function lineView(lines: ReturnType<typeof normalizeCafe24Order>) {
-  return JSON.stringify([...lines].sort((a, b) => a.lineOrderNo.localeCompare(b.lineOrderNo)));
-}
-
-

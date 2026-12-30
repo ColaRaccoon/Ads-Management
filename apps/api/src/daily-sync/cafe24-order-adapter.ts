@@ -5,6 +5,35 @@ import { ProviderFailure } from "./bounded-request";
 import type { Cafe24FailureDiagnosticCode } from "./cafe24-failure-diagnostic";
 import { CAFE24_OPTION_COMPONENT_LIMIT, CAFE24_OPTION_VALUE_LIMIT, cafe24OptionCompositionFits } from "./cafe24-option-projection";
 
+// A completed exchange can add a second shipment to the same paid order.
+// Keep the original business key for a verified one-for-one replacement.
+// All raw items still participate in both reads, including the replacement.
+export function cafe24SaleProjection(lines: Cafe24ApiOrder[], items: readonly unknown[]) {
+  const reject = (): never => { throw new ProviderFailure("RECONCILIATION_FAILED", false); };
+  if (items.length !== lines.length) reject();
+  const excluded = new Set<string>();
+  const pairs: string[] = [];
+  if (lines.some(line => line.lineStatus === "E40")) {
+    const codes = items.map(item => object(item, "CAFE24_FIELD_ITEM_SHAPE").claim_code);
+    for (const [index, original] of lines.entries()) {
+      if (original.lineStatus !== "E40") continue;
+      const claim = codes[index];
+      if (typeof claim !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(claim)) reject();
+      const match = lines.filter((line, i) => codes[i] === claim && line.orderNo === original.orderNo &&
+        line.productNo === original.productNo && line.optionValue === original.optionValue &&
+        line.quantity === original.quantity && line.salePriceKrw === original.salePriceKrw &&
+        /^(?:N[0-9]{2}|E40)$/.test(line.lineStatus ?? ""));
+      const replacement = match.find(line => line.lineStatus !== "E40");
+      if (match.length !== 2 || !replacement || excluded.has(replacement.lineOrderNo)) return reject();
+      excluded.add(replacement.lineOrderNo);
+      pairs.push(JSON.stringify([claim,original.lineOrderNo,replacement.lineOrderNo]));
+    }
+  }
+  // Neither the claim code nor this comparison key is a sales column.
+  const signature = JSON.stringify([[...lines].sort((a,b) => a.lineOrderNo.localeCompare(b.lineOrderNo)), pairs.sort()]);
+  return { signature, lines: lines.filter(line => !excluded.has(line.lineOrderNo)) };
+}
+
 function unsupported(code: Cafe24FailureDiagnosticCode): never {
   throw new ProviderFailure("FIELD_UNSUPPORTED", false, null, null, code);
 }
