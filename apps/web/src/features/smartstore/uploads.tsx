@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCan } from "@/features/auth/use-auth";
-import { apiErrorMessage, apiRequest } from "@/lib/api";
+import { apiErrorCode, apiErrorMessage, apiRequest } from "@/lib/api";
 import { api } from "./access";
 import { autoTarget, confirmedResults, type UploadResult, uploadBatches, uploadIssue } from "./upload-plan";
 import { DataTable } from "@/components/data-table";
@@ -13,12 +13,15 @@ const statuses: Record<string, string> = {
 };
 
 export function Uploads({ scope }: { scope: Scope }) {
-  const canUpload = useCan("imports.manage") && scope.flags.upload && scope.store.isActive;
+  const canImport = useCan("imports.manage");
   const [page, setPage] = useState(1);
   const params = new URLSearchParams({ storeId: scope.store.id, page: String(page) });
   const uploads = useRead<Page<Upload>>(scope.userId, "/uploads?" + params);
   return <>
-    {canUpload && <UploadForm scope={scope} resetPage={() => setPage(1)} />}
+    {canImport && scope.flags.upload ? <UploadForm scope={scope} resetPage={() => setPage(1)} /> :
+      <p className="panel ss-notice" role="status">{canImport
+        ? "현재 서버에서 광고 업로드가 꺼져 있습니다. 기존 업로드 이력은 조회할 수 있습니다."
+        : "광고 업로드 권한이 없어 이력만 조회할 수 있습니다."}</p>}
     <article className="panel">
       <h2>{scope.store.name} 업로드 이력</h2>
       <Read query={uploads}>{data => <>
@@ -49,7 +52,8 @@ function UploadForm({ scope, resetPage }: { scope: Scope; resetPage: () => void 
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const issue = uploadIssue(files, manual ? reportDate : undefined);
+  const issue = manual && !scope.store.isActive ? "직접 지정하려면 활성 스토어를 선택해 주세요." :
+    uploadIssue(files, manual ? reportDate : undefined);
 
   async function upload() {
     if (sending.current || issue || !files.length || error) return;
@@ -57,7 +61,9 @@ function UploadForm({ scope, resetPage }: { scope: Scope; resetPage: () => void 
     if (!window.confirm("광고 파일 " + files.length + "개를 " + target + " 기준으로 저장할까요?")) return;
     sending.current = true;
     const done: UploadResult[] = [];
+    let rejected = false;
     setResults([]);
+    setError("");
     try {
       const batches = uploadBatches(files, manual ? { storeId: scope.store.id, reportDate } : undefined);
       for (const { body, sources } of batches) {
@@ -69,12 +75,19 @@ function UploadForm({ scope, resetPage }: { scope: Scope; resetPage: () => void 
         setResults([...done]);
       }
     } catch (err) {
+      // Only explicit, pre-commit validation failures are safe to resubmit as a batch.
+      const code = apiErrorCode(err);
+      if (!manual && (code === "SMARTSTORE_UPLOAD_INVALID" || code === "SMARTSTORE_UPLOAD_LIMIT")) {
+        rejected = true;
+        setError(apiErrorMessage(err, "광고 보고서를 확인해 주세요.") + " 저장된 파일은 없습니다. 문제가 있는 파일을 취소하거나 다시 선택해 주세요.");
+        return;
+      }
       setError(apiErrorMessage(err, "저장 결과를 확인하지 못했습니다.") +
         " 전송을 중단했습니다. 대상 스토어의 이력에서 저장 여부를 확인한 후 미저장 파일만 다시 선택해 주세요.");
     } finally {
       // Retain explicit per-file failures. Never replay ambiguous results or successful rows with a summary warning.
       const failed = new Set(done.filter(row => !row.success).map(row => row.fileName.normalize("NFC")));
-      setFiles(files.filter(file => failed.has(file.name.normalize("NFC"))));
+      if (!rejected) setFiles(files.filter(file => failed.has(file.name.normalize("NFC"))));
       resetPage();
       try { await client.invalidateQueries({ queryKey: smartstoreKey(scope.userId) }); }
       finally { setProgress(""); sending.current = false; }
@@ -86,12 +99,15 @@ function UploadForm({ scope, resetPage }: { scope: Scope; resetPage: () => void 
     <fieldset disabled={!!progress} className="ss-editor">
       <div className="ss-toolbar">
         <button className="button" aria-pressed={!manual} onClick={() => setManual(false)}>파일명 자동 분류</button>
-        <button className="button" aria-pressed={manual} onClick={() => setManual(true)}>직접 지정</button>
+        <button className="button" aria-pressed={manual} disabled={!scope.store.isActive}
+          onClick={() => { setManual(true); if (files.length) setError(""); }}>직접 지정</button>
         {manual && <label>{scope.store.name} 보고일<input className="input" type="date" value={reportDate} onChange={e => setDate(e.target.value)} /></label>}
       </div>
       {manual ? <p>선택한 모든 파일을 {scope.store.name}에 10개씩 전송합니다. 파일별로 저장됩니다.</p> :
-        <p>위 이력 조회용 스토어와 관계없이 파일명으로 분류합니다. 최대 100개를 모두 검증한 뒤 함께 저장합니다.
-          <br />예시 · 261201_인피니티.xlsx, 261201_파티마메인.xlsx, 261201_파티마서브.xlsx</p>}
+        <p>여러 날짜와 스토어의 파일을 한 번에 선택하세요. 위 스토어는 이력 조회에만 사용합니다.
+          <br />파일명은 YYMMDD_인피니티.xlsx 또는 YYMMDD_파티마.xlsx 형식입니다. 메인·서브는 같은 스토어로 분류합니다.
+          <br />예시 · 261201_인피니티.xlsx, 261201_파티마메인.xlsx, 261201_파티마서브.xlsx
+          <br />최대 100개까지 파일명과 보고서 요일, 캠페인 중복을 확인한 뒤 함께 저장합니다.</p>}
       <label>광고 XLSX 선택 (파일당 최대 10MiB)
         <input type="file" accept=".xlsx" multiple onChange={e => {
           setFiles(Array.from(e.target.files ?? []));
@@ -110,7 +126,7 @@ function UploadForm({ scope, resetPage }: { scope: Scope; resetPage: () => void 
             {mismatch && <strong className="ss-warning"> · 파일명의 스토어나 날짜와 다릅니다.</strong>}
           </span>
           <button type="button" aria-label={file.name + " 취소"} className="button"
-            onClick={() => setFiles(files.filter((_, index) => i !== index))}>취소</button>
+            onClick={() => { setFiles(files.filter((_, index) => i !== index)); setError(""); }}>취소</button>
         </div>;
       })}
       <button type="button" className="button primary" disabled={!!issue || !files.length || !!error}

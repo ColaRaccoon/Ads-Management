@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { koreaYesterdayDateInput } from "@/lib/korea-date";
 import { api, type Capabilities } from "./access";
+import { validDate } from "./date";
+export { validDate } from "./date";
 
 export type Store = { id: string; name: string; isActive: boolean };
 export type Unit = { id: string; displayName: string; isActive: boolean; isGroup: boolean; isStoreLevel: boolean; parentSalesUnitId: string | null };
@@ -20,10 +22,6 @@ export type Mapping = {
 export type Upload = {
   uploadId: string; reportDate: string; uploadStatus: string; isActive: boolean; originalFileName: string; createdAt: string;
 };
-
-export function validDate(date: string) {
-  return /^20\d{2}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
-}
 
 export function filters(params: Pick<URLSearchParams, "get">, stores: Store[]) {
   const id = params.get("storeId");

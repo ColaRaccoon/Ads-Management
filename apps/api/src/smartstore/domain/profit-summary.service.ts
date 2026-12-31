@@ -158,7 +158,7 @@ export class ProfitSummaryService {
     }
   }
 
-  private async recalculateStoreDateList(params: {
+  async recalculateStoreDateList(params: {
     storeId: string;
     dates: string[];
     reason: ProfitSummaryRecalculateReason;

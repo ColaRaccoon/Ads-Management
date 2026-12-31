@@ -4,6 +4,7 @@ import type { Client } from "pg";
 import { createSmartstoreDomain, type SmartstoreDomain } from "./domain";
 import { type Action } from "./access";
 import { AdUploadLimitException } from "./domain/ad-upload-budget";
+import { parseAdUploadFileName } from "./domain/shared/ad-upload";
 import { withWriter, type Lease } from "./write-control";
 
 export function mutate<T>(
@@ -16,7 +17,7 @@ export function mutate<T>(
     try {
       return await work(domain, lease.session);
     } catch (error) {
-      throw safeFailure(error);
+      throw safeFailure(error, action);
     } finally {
       await domain.close();
     }
@@ -33,8 +34,24 @@ function openDomain(action: Action, actorId: string, lease: Lease) {
 }
 
 // Do not return raw errors from the provider, database, or uploaded spreadsheets.
-export function safeFailure(error: unknown) {
+export function safeFailure(error: unknown, action?: Action) {
   if (error instanceof AdUploadLimitException) return error;
+  if (action === "upload" && error instanceof BadRequestException) {
+    // Return only a recognized filename and fixed guidance, never raw workbook values.
+    const body = error.getResponse() as { fileName?: unknown; errors?: { reason?: string }[] };
+    const name = body.fileName;
+    const prefix = typeof name === "string" && parseAdUploadFileName(name) ? name.normalize("NFC") + " · " : "";
+    const messages = new Map([
+      ["AD_UPLOAD_INVALID_FILENAME", "파일명의 날짜와 스토어를 확인해 주세요."],
+      ["AD_UPLOAD_STORE_AMBIGUOUS_OR_MISSING", "파일명과 일치하는 스토어를 하나로 확인할 수 없습니다."],
+      ["AD_UPLOAD_WEEKDAY_VALIDATION_FAILED", "보고서의 요일이 없거나 파일명 날짜와 일치하지 않습니다."],
+      ["EXCEL_REQUIRED_COLUMNS_MISSING", "네이버 광고 보고서의 필수 열을 확인해 주세요."],
+      ["AD_UPLOAD_DUPLICATE_IN_FILE", "파일 안에 중복된 캠페인 ID가 있습니다."],
+      ["AD_UPLOAD_DUPLICATE_WITH_ACTIVE_UPLOAD", "같은 스토어와 보고일에 중복된 캠페인이 있습니다. 선택한 파일과 저장 이력을 확인해 주세요."],
+    ]);
+    const message = messages.get(body.errors?.[0]?.reason ?? "") ?? "활성 스토어, 진행 중인 작업과 엑셀 형식을 확인해 주세요.";
+    return new BadRequestException({ code: "SMARTSTORE_UPLOAD_INVALID", message: prefix + message });
+  }
   if (error instanceof HttpException) {
     const status = error.getStatus();
     if (status === 409)

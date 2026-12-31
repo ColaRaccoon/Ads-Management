@@ -7,11 +7,20 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { createDecipheriv } from "node:crypto";
+import type { PoolClient } from "pg";
 import type { AuthenticatedRequest } from "../auth/auth.types";
 import { setTimeout as delay } from "node:timers/promises";
 import { HeavyOperationGate } from "../common/heavy-operation";
 import { resolve } from "node:path";
 import { validateSupabaseDatabaseTarget } from "../common/supabase-database-target";
+
+// The hosted app keeps its normal reader and the general writer disabled.
+export function hostedUploadEnabled(env = process.env) {
+  return env.SMARTSTORE_READ === "true" && env.SMARTSTORE_UPLOAD_ENABLED === "true" &&
+    env.SMARTSTORE_DATABASE_USER === "smartstore_reader" && env.SMARTSTORE_WRITE_ENABLED === "false" &&
+    !!env.SMARTSTORE_TABLET_DB_VAULT?.trim() && !!env.SMARTSTORE_TABLET_DB_KEY?.trim();
+}
 
 export function smartstoreFlags(env = process.env) {
   const enabled = env.SMARTSTORE_READ === "true";
@@ -25,7 +34,7 @@ export function smartstoreFlags(env = process.env) {
     sync,
     syncAll: sync && env.SMARTSTORE_SYNC_ALL_ENABLED === "true",
     mapping: write && env.SMARTSTORE_MAPPING_ENABLED === "true",
-    upload: write && env.SMARTSTORE_UPLOAD_ENABLED === "true",
+    upload: hostedUploadEnabled(env) || (write && env.SMARTSTORE_UPLOAD_ENABLED === "true"),
     recalculate: write && env.SMARTSTORE_RECALCULATE_ENABLED === "true",
   };
 }
@@ -58,6 +67,37 @@ export function smartstoreUrl(env = process.env) {
   } catch {
     return unavailable();
   }
+}
+
+// Only confirmed tablet orders and administrator ad imports use this identity.
+const patimaWriter = "patima_app";
+export function patimaImportUrl() {
+  const url = new URL(smartstoreUrl());
+  const name = decodeURIComponent(url.username);
+  if (name.split(".")[0] !== "smartstore_reader") unavailable();
+  try {
+    const key = Buffer.from(process.env.SMARTSTORE_TABLET_DB_KEY!, "base64");
+    const data = Buffer.from(process.env.SMARTSTORE_TABLET_DB_VAULT!, "base64");
+    if (key.length !== 32 || data.length < 29 || data.length > 4096) unavailable();
+    const cipher = createDecipheriv("aes-256-gcm", key, data.subarray(0,12));
+    // Preserve the original AAD of the deployed, encrypted PC database credential.
+    cipher.setAAD(Buffer.from("smartstore/tablet/orders/v1"));
+    cipher.setAuthTag(data.subarray(12,28));
+    const value = JSON.parse(Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString("utf8"));
+    if (value.user !== patimaWriter || value.project !== process.env.SUPABASE_DATABASE_PROJECT_REF?.trim() ||
+        value.database !== url.pathname || typeof value.password !== "string" || !value.password) unavailable();
+    url.username = patimaWriter + name.slice("smartstore_reader".length);
+    url.password = encodeURIComponent(value.password);
+    return url.href;
+  } catch { return unavailable(); }
+}
+
+export async function verifyPatimaWriter(client: PoolClient, table: "ad_excel_uploads" | "order_items") {
+  const check = await client.query(
+    "SELECT current_user=$1 AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb " +
+    "AND EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename=$2 AND tableowner=current_user) AS ok " +
+    "FROM pg_roles WHERE rolname=current_user", [patimaWriter, table]);
+  return check.rows[0]?.ok === true;
 }
 
 @Injectable()

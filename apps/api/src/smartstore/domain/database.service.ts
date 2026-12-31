@@ -260,11 +260,19 @@ const mappingFields = ["storeId", "orderSourceSignatureId", "canonicalSalesUnitI
 export class DatabaseService implements OnApplicationShutdown {
   private readonly snapshotContext = new AsyncLocalStorage<{ snapshot: DatabaseShape; raw: DatabaseShape }>();
   private readonly tabletTransaction = new AsyncLocalStorage<PoolClient>();
+  private readonly adTransaction = new AsyncLocalStorage<PoolClient>();
 
-  // A fresh domain handles one confirmed job. Admission, the two stores and
-  // their daily summaries must all succeed before the single commit.
-  async withTabletTransaction<T>(run: (client: PoolClient) => Promise<T>) {
-    if (this.tabletTransaction.getStore()) throw new ConflictException();
+  withTabletTransaction<T>(run: (client: PoolClient) => Promise<T>) {
+    return this.withImportTransaction(this.tabletTransaction, run);
+  }
+
+  withAdTransaction<T>(run: () => Promise<T>) {
+    return this.withImportTransaction(this.adTransaction, run);
+  }
+
+  // Orders and ads share a transaction lock because both replace daily profit rows.
+  private async withImportTransaction<T>(context: AsyncLocalStorage<PoolClient>, run: (client: PoolClient) => Promise<T>) {
+    if (this.tabletTransaction.getStore() || this.adTransaction.getStore()) throw new ConflictException();
     const client = await this.acquirePostgresClient();
     try {
       await this.beginWrite(client);
@@ -273,7 +281,7 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query("SET LOCAL lock_timeout='3s'");
       const lock = await client.query("SELECT pg_try_advisory_xact_lock(7192341) AS acquired");
       if (!lock.rows[0].acquired) throw new ConflictException();
-      const result = await this.tabletTransaction.run(client, () => run(client));
+      const result = await context.run(client, () => run(client));
       if ((await client.query("COMMIT")).command !== "COMMIT") throw new ConflictException();
       return result;
     } catch (error) {
@@ -1511,76 +1519,73 @@ export class DatabaseService implements OnApplicationShutdown {
       return merged;
     };
     return this.runPostgresCommitted(async () => {
-      const client = await this.acquirePostgresClient();
-      try {
-        await this.beginWrite(client);
-        for (const storeId of storeIds) {
-          const storeResult = await client.query<{ payload: DatabaseShape["stores"][number] }>(
-            "SELECT payload FROM stores WHERE id = $1 FOR UPDATE", [storeId],
-          );
-          assertWritableStore(storeResult.rows[0]?.payload);
-        }
-        const uploads: DatabaseShape["adExcelUploads"] = [];
-        const rows: DatabaseShape["adCampaignDailyCosts"] = [];
-        const signatures: DatabaseShape["adCampaignSignatures"] = [];
-        for (const scope of scopes) {
-          const uploadResult = await client.query<{ payload: DatabaseShape["adExcelUploads"][number] }>(
-            "SELECT payload FROM ad_excel_uploads WHERE payload->>'storeId' = $1 AND payload->>'reportDate' = $2 FOR UPDATE",
-            [scope.storeId, scope.reportDate],
-          );
-          uploads.push(...uploadResult.rows.map((row) => row.payload));
-          const rowResult = await client.query<{ payload: DatabaseShape["adCampaignDailyCosts"][number] }>(
-            "SELECT payload FROM ad_campaign_daily_costs WHERE payload->>'storeId' = $1 AND payload->>'reportDate' = $2 FOR UPDATE",
-            [scope.storeId, scope.reportDate],
-          );
-          rows.push(...rowResult.rows.map((row) => row.payload));
-        }
-        for (const storeId of storeIds) {
-          const signatureResult = await client.query<{ payload: DatabaseShape["adCampaignSignatures"][number] }>(
-            "SELECT payload FROM ad_campaign_signatures WHERE payload->>'storeId' = $1 AND BTRIM(payload->>'campaignId') = ANY($2::text[]) FOR UPDATE",
-            [storeId, [...campaignsByStore.get(storeId)!].sort()],
-          );
-          signatures.push(...signatureResult.rows.map((row) => row.payload));
-        }
-        // Only these four collections are writable. Other collections are read-only inputs to mapping.
-        const working: DatabaseShape = {
-          ...this.database,
-          adExcelUploads: uploads.map((row) => this.cloneSnapshot(row)),
-          adCampaignDailyCosts: rows.map((row) => this.cloneSnapshot(row)),
-          adCampaignSignatures: signatures.map((row) => this.cloneSnapshot(row)),
-          auditLogs: [],
-        };
-        const replacement = build(working);
-        await this.upsertTableRows(client, { key: "adExcelUploads", tableName: "ad_excel_uploads" }, replacement.uploads);
-        await this.upsertTableRows(client, { key: "adCampaignSignatures", tableName: "ad_campaign_signatures" }, replacement.signatures);
-        await this.upsertTableRows(client, { key: "adCampaignDailyCosts", tableName: "ad_campaign_daily_costs" }, replacement.rows);
-        await this.upsertTableRows(client, { key: "auditLogs", tableName: "audit_logs" }, replacement.auditLogs);
-        await client.query("COMMIT");
-        // Refresh the locked scope as well as our changes: another process may have added,
-        // edited or deleted same-day rows since this process loaded its memory snapshot.
-        const isSameDate = (row: { storeId: string; reportDate: string }) =>
-          campaignsByStoreDate.get(row.storeId)?.has(row.reportDate) ?? false;
-        this.database.adExcelUploads = mergeRows(
-          this.database.adExcelUploads.filter((row) => !isSameDate(row)),
-          mergeRows(uploads, replacement.uploads),
+      const client = this.adTransaction.getStore();
+      if (!client) throw new ConflictException();
+      for (const storeId of storeIds) {
+        const storeResult = await client.query<{ payload: DatabaseShape["stores"][number] }>(
+          "SELECT payload FROM stores WHERE id = $1 AND payload->>'platformType'='NAVER_SMARTSTORE' FOR UPDATE", [storeId],
         );
-        this.database.adCampaignDailyCosts = mergeRows(
-          this.database.adCampaignDailyCosts.filter((row) => !isSameDate(row)),
-          mergeRows(rows, replacement.rows),
-        );
-        this.database.adCampaignSignatures = mergeRows(
-          this.database.adCampaignSignatures.filter((row) =>
-            !campaignsByStore.get(row.storeId)?.has(row.campaignId?.trim() ?? "")),
-          mergeRows(signatures, replacement.signatures),
-        );
-        this.database.auditLogs = mergeRows(this.database.auditLogs, replacement.auditLogs);
-        return replacement.result;
-      } catch (error) {
-        await this.rollbackPostgresTransaction(client, error);
-        throw error;
-      } finally {
-        client.release();
+        assertWritableStore(storeResult.rows[0]?.payload);
+        if (storeResult.rows[0].payload.name !== this.database.stores.find(s => s.id === storeId)?.name)
+          throw new ConflictException();
       }
+      const busy = await client.query(`SELECT 1 FROM operations WHERE payload->>'storeId'=ANY($1::text[])
+        AND payload->>'status' IN ('QUEUED','RUNNING','RETRY_WAIT') LIMIT 1`, [storeIds]);
+      if (busy.rowCount) throw new ConflictException();
+      const uploads: DatabaseShape["adExcelUploads"] = [];
+      const rows: DatabaseShape["adCampaignDailyCosts"] = [];
+      const signatures: DatabaseShape["adCampaignSignatures"] = [];
+      for (const scope of scopes) {
+        const uploadResult = await client.query<{ payload: DatabaseShape["adExcelUploads"][number] }>(
+          "SELECT payload FROM ad_excel_uploads WHERE payload->>'storeId' = $1 AND payload->>'reportDate' = $2 FOR UPDATE",
+          [scope.storeId, scope.reportDate],
+        );
+        uploads.push(...uploadResult.rows.map((row) => row.payload));
+        const rowResult = await client.query<{ payload: DatabaseShape["adCampaignDailyCosts"][number] }>(
+          "SELECT payload FROM ad_campaign_daily_costs WHERE payload->>'storeId' = $1 AND payload->>'reportDate' = $2 FOR UPDATE",
+          [scope.storeId, scope.reportDate],
+        );
+        rows.push(...rowResult.rows.map((row) => row.payload));
+      }
+      for (const storeId of storeIds) {
+        const signatureResult = await client.query<{ payload: DatabaseShape["adCampaignSignatures"][number] }>(
+          "SELECT payload FROM ad_campaign_signatures WHERE payload->>'storeId' = $1 AND BTRIM(payload->>'campaignId') = ANY($2::text[]) FOR UPDATE",
+          [storeId, [...campaignsByStore.get(storeId)!].sort()],
+        );
+        signatures.push(...signatureResult.rows.map((row) => row.payload));
+      }
+      // Only these four collections are writable. Other collections are read-only inputs to mapping.
+      const working: DatabaseShape = {
+        ...this.database,
+        adExcelUploads: uploads.map((row) => this.cloneSnapshot(row)),
+        adCampaignDailyCosts: rows.map((row) => this.cloneSnapshot(row)),
+        adCampaignSignatures: signatures.map((row) => this.cloneSnapshot(row)),
+        auditLogs: [],
+      };
+      const replacement = build(working);
+      await this.upsertTableRows(client, { key: "adExcelUploads", tableName: "ad_excel_uploads" }, replacement.uploads);
+      await this.upsertTableRows(client, { key: "adCampaignSignatures", tableName: "ad_campaign_signatures" }, replacement.signatures);
+      await this.upsertTableRows(client, { key: "adCampaignDailyCosts", tableName: "ad_campaign_daily_costs" }, replacement.rows);
+      await this.upsertTableRows(client, { key: "auditLogs", tableName: "audit_logs" }, replacement.auditLogs);
+      // Refresh the locked scope as well as our changes: another process may have added,
+      // edited or deleted same-day rows since this process loaded its memory snapshot.
+      const isSameDate = (row: { storeId: string; reportDate: string }) =>
+        campaignsByStoreDate.get(row.storeId)?.has(row.reportDate) ?? false;
+      this.database.adExcelUploads = mergeRows(
+        this.database.adExcelUploads.filter((row) => !isSameDate(row)),
+        mergeRows(uploads, replacement.uploads),
+      );
+      this.database.adCampaignDailyCosts = mergeRows(
+        this.database.adCampaignDailyCosts.filter((row) => !isSameDate(row)),
+        mergeRows(rows, replacement.rows),
+      );
+      this.database.adCampaignSignatures = mergeRows(
+        this.database.adCampaignSignatures.filter((row) =>
+          !campaignsByStore.get(row.storeId)?.has(row.campaignId?.trim() ?? "")),
+        mergeRows(signatures, replacement.signatures),
+      );
+      this.database.auditLogs = mergeRows(this.database.auditLogs, replacement.auditLogs);
+      return replacement.result;
     });
   }
 
@@ -1828,7 +1833,7 @@ export class DatabaseService implements OnApplicationShutdown {
     return this.runPostgresCommitted(async () => {
       // Upload/mapping callers may only have a small admission snapshot. Always
       // calculate from committed rows for these dates, never from unloaded arrays.
-      const outer = this.tabletTransaction.getStore();
+      const outer = this.tabletTransaction.getStore() ?? this.adTransaction.getStore();
       const client = outer ?? await this.acquirePostgresClient();
       try {
         if (!outer) await this.beginWrite(client, true);

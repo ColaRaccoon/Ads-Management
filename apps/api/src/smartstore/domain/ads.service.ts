@@ -97,7 +97,7 @@ export class AdsService {
     private readonly databaseService: DatabaseService,
     private readonly storeService: StoreService,
     private readonly auditLogService: AuditLogService,
-    private readonly profitSummaryService?: ProfitSummaryService,
+    private readonly profitSummaryService: ProfitSummaryService,
   ) {}
 
   async previewUpload(
@@ -216,6 +216,12 @@ export class AdsService {
         prepared: await this.parseUpload(target.reportDate, file, budget),
       });
     }
+    // Decompress and validate before taking the shared order/profit lock.
+    return this.databaseService.withAdTransaction(() => this.commitBatch(prepared));
+  }
+
+  private async commitBatch(prepared: PreparedAdUploadTarget[]) {
+    const snapshot = this.databaseService.getSnapshot();
     const results = await this.databaseService.commitAdUploadBatchCommitted({
       scopes: prepared.map(({ storeId, reportDate, prepared: upload }) => ({
         storeId,
@@ -230,16 +236,8 @@ export class AdsService {
       dates.add(target.reportDate);
       datesByStore.set(target.storeId, dates);
     }
-    const summaries = new Map<string, boolean>();
     for (const [storeId, dates] of datesByStore) {
-      const summary = await this.profitSummaryService
-        ?.refreshStoreDateListBestEffort({
-          storeId,
-          dates: [...dates],
-          reason: "AD_UPLOAD",
-        })
-        .catch(() => null);
-      summaries.set(storeId, !!summary);
+      await this.profitSummaryService.recalculateStoreDateList({ storeId, dates: [...dates], reason: "AD_UPLOAD" });
     }
     const items = results.map((result) => {
       const { storeId, reportDate, prepared: upload } = prepared[result.index];
@@ -253,9 +251,7 @@ export class AdsService {
         weekdayValidationStatus: "PASSED" as const,
         status: "CONFIRMED" as const,
         confirmedRowCount: upload.campaigns.length,
-        summaryStatus: summaries.get(storeId)
-          ? ("SUCCEEDED" as const)
-          : ("WARNING" as const),
+        summaryStatus: "SUCCEEDED" as const,
       };
     });
     return formatApiSuccess({
@@ -390,22 +386,24 @@ export class AdsService {
     files: Array<{ index: number; prepared: PreparedAdUpload }>,
     allowPartial: boolean,
   ): Promise<AdUploadFileResult[]> {
-    const results = await this.databaseService.commitAdUploadsCommitted({
-      storeId,
-      reportDate,
-      campaignIds: files.flatMap(({ prepared }) =>
-        prepared.campaigns.map((campaign) => campaign.campaignId),
-      ),
-      build: (draft) =>
-        this.buildPreparedUploads(
-          draft,
-          files.map((file) => ({ ...file, storeId, reportDate })),
-          allowPartial,
+    return this.databaseService.withAdTransaction(async () => {
+      const results = await this.databaseService.commitAdUploadsCommitted({
+        storeId,
+        reportDate,
+        campaignIds: files.flatMap(({ prepared }) =>
+          prepared.campaigns.map((campaign) => campaign.campaignId),
         ),
+        build: (draft) =>
+          this.buildPreparedUploads(
+            draft,
+            files.map((file) => ({ ...file, storeId, reportDate })),
+            allowPartial,
+          ),
+      });
+      if (results.some((result) => result.success))
+        await this.recalculateProfitSummaryForAdDate(storeId, reportDate);
+      return results;
     });
-    if (results.some((result) => result.success))
-      await this.recalculateProfitSummaryForAdDate(storeId, reportDate);
-    return results;
   }
 
   private buildPreparedUploads(
@@ -994,7 +992,7 @@ export class AdsService {
     storeId: string,
     reportDate: string,
   ) {
-    await this.profitSummaryService?.refreshStoreDatesBestEffort({
+    await this.profitSummaryService.recalculateStoreDates({
       storeId,
       dateFrom: reportDate,
       dateTo: reportDate,

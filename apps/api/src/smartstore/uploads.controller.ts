@@ -6,14 +6,38 @@ import multer from "multer";
 import type { Request, Response } from "express";
 import { CurrentUser, RequirePermissions } from "../auth/route-decorators";
 import type { AuthenticatedUser } from "../auth/auth.types";
-import { SmartstoreAdminGuard } from "./access";
+import { hostedUploadEnabled, patimaImportUrl, SmartstoreAdminGuard, unavailable, verifyPatimaWriter } from "./access";
 import { day, identifier, input, invalid, store } from "./query";
-import { mutate } from "./runtime";
+import { mutate, safeFailure } from "./runtime";
 import { busy, requireAction } from "./write-control";
-import { requestSnapshotScope } from "./domain";
+import { createSmartstoreDomain, requestSnapshotScope, type SmartstoreDomain } from "./domain";
 
 let receiving = false;
-const warning = "광고는 저장됐지만 순익 갱신을 확인해 주세요.";
+
+// Keep the PC connection out of the generic writer, mapping and sync routes.
+async function runUpload<T>(actorId: string, storeId: string | undefined,
+  work: (domain: Pick<SmartstoreDomain, "ads" | "database">) => Promise<T>) {
+  if (!hostedUploadEnabled()) {
+    return mutate("upload", actorId, async (domain, session) => {
+      if (storeId) await store(session, storeId, true);
+      return work(domain);
+    });
+  }
+  const domain = createSmartstoreDomain({
+    actorId,
+    connectionString: patimaImportUrl(),
+    assertWrite: async client => {
+      if (!hostedUploadEnabled() || !await verifyPatimaWriter(client, "ad_excel_uploads")) unavailable();
+    },
+  });
+  try {
+    return await work(domain);
+  } catch (error) {
+    throw safeFailure(error, "upload");
+  } finally {
+    await domain.close();
+  }
+}
 
 @Controller("smartstore/v1")
 @UseGuards(SmartstoreAdminGuard)
@@ -54,8 +78,7 @@ export class SmartstoreUploads {
       if (manual && files.length > 10) invalid();
       const storeId = manual ? identifier(body.storeId) : undefined;
       const reportDate = manual ? day(body.reportDate) : undefined;
-      return await mutate("upload", user.id, async (domain, session) => {
-        if (storeId) await store(session, storeId, true);
+      return await runUpload(user.id, storeId, async domain => {
         const scope = requestSnapshotScope({ method: "POST", path: "ad-uploads/batch", body: { storeId } });
         return domain.database.withSnapshot(scope, async () => {
           if (storeId && reportDate) {
@@ -67,8 +90,6 @@ export class SmartstoreUploads {
                 success: item.success,
                 storeName,
                 reportDate,
-                warning:
-                  item.success && domain.summaries.failedRefreshDates.has(reportDate) ? warning : undefined,
                 error: item.success
                   ? undefined
                   : item.limitExceeded
@@ -84,7 +105,6 @@ export class SmartstoreUploads {
               success: true,
               storeName: item.storeName,
               reportDate: item.reportDate,
-              warning: item.summaryStatus !== "SUCCEEDED" ? warning : undefined,
             })),
           };
         });

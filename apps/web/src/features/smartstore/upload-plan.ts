@@ -1,4 +1,4 @@
-import { validDate } from "./model";
+import { validDate } from "./date";
 
 type Source = Pick<File, "name" | "size">;
 export type UploadResult = { fileName: string; success: boolean; storeName?: string; reportDate?: string; warning?: string; error?: string };
