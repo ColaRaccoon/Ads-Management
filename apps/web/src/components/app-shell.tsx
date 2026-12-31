@@ -113,17 +113,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
   return (
     <div className={onSmartstore ? "app-shell smartstore-shell" : "app-shell"}>
-      <aside className="sidebar" id="site-navigation" data-open={onSmartstore && menuOpen}>
+      <aside className="sidebar" id="site-navigation">
         <div className="brand">
           <strong>Meta Ads Performance Hub</strong>
           <span>CSV performance operations</span>
         </div>
-        {pathname === "/mappings" && (
-          <button className="button mp-menu" type="button" aria-controls="app-navigation"
-            aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
-            <Menu size={16} />{menuOpen ? "메뉴 닫기" : "전체 메뉴"}
-          </button>
-        )}
+        <button className="button nav-toggle" type="button" aria-controls="app-navigation"
+          aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
+          <Menu size={16} />{menuOpen ? "메뉴 닫기" : "전체 메뉴"}
+        </button>
         <nav className="nav" id="app-navigation">
           {visibleGroups.map((group) => (
             <div className="nav-group" key={group.label}>
@@ -153,8 +151,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="main">
         <header className="topbar">
           <div className="toolbar">
-            {onSmartstore && <button type="button" className="button smartstore-menu" aria-expanded={menuOpen}
-              aria-controls="site-navigation" onClick={() => setMenuOpen(open => !open)}><Menu size={16} />전체 메뉴</button>}
             <Activity size={18} color="#146c63" />
             <strong>운영 대시보드</strong>
           </div>

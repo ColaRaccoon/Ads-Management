@@ -72,7 +72,12 @@ export function GoogleDailyReportPage() {
   const diagnosticsHref = `/google/diagnostics${dates ? `?${dates.current}` : ""}`;
   const creativeTotal = report ? googleDailyCreativeTotals(report) : null;
   return <section className="page daily-report-page google-daily-report-page">
-    <div className="page-title no-print"><div><h1>Google Daily Report</h1><p>보고 기준일: {dates?.reportDate ?? "날짜를 선택해 주세요"}</p></div>
+    <div className="page-title no-print">
+      <div>
+        <h1>Google Daily Report</h1>
+        <p>보고 기준일: {dates?.reportDate ?? "날짜를 선택해 주세요"}</p>
+        <p>전일 기준일: {dates?.previousDate ?? "—"}</p>
+      </div>
       <div className="daily-report-controls">
         <select className="select" aria-label="광고비 필터" value={settings.spendOnly ? "hasSpend" : "all"} onChange={event => setSettings(value => ({ ...value, spendOnly: event.target.value === "hasSpend" }))}>
           <option value="all">전체</option><option value="hasSpend">광고비 존재</option>
