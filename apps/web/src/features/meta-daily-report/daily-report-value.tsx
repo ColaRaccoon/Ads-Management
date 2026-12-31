@@ -54,7 +54,6 @@ export function renderColumnValue(
         numberFmt(row.totals.reach),
         previous ? numberFmt(previous.totals.reach) : "-"
       );
-    case "videoPlay3sRatePct":
     case "videoPlay25RatePct":
     case "videoPlay50RatePct":
     case "videoPlay75RatePct":

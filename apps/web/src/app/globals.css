@@ -1470,6 +1470,92 @@ tr.clickable-row:focus-visible td {
   gap: 14px;
 }
 
+/* Let the Meta tables scroll within their cards instead of sizing the page grid. */
+.meta-daily-report-page,
+.meta-daily-report-page :is(.daily-product-list, .daily-sales-margin) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.meta-daily-report-page :is(.daily-product-box, .daily-report-controls, .daily-column-options,
+  .daily-product-title, .daily-product-stats, .daily-report-search input) {
+  min-width: 0;
+}
+
+.meta-daily-report-page :is(.daily-product-title, .product-change-log, .daily-summary-tile, .daily-product-stat) {
+  overflow-wrap: anywhere;
+}
+
+@media screen {
+  .meta-daily-report-page .daily-report-print-header {
+    display: none;
+  }
+
+  .meta-daily-report-page .page-title {
+    flex-wrap: wrap;
+    margin-bottom: 0;
+  }
+
+  .meta-daily-report-page .daily-report-controls {
+    flex: 1 1 520px;
+  }
+
+  .meta-daily-report-page .daily-column-picker {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+
+  .meta-daily-report-page .daily-product-header {
+    flex-wrap: wrap;
+  }
+
+  .meta-daily-report-page .daily-product-title {
+    flex: 1 1 180px;
+  }
+
+  .meta-daily-report-page .daily-product-table {
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .meta-daily-report-page .daily-product-table :is(th, td) {
+    padding: 8px 4px;
+    font-size: 12px;
+  }
+
+  .meta-daily-report-page .daily-product-table th {
+    white-space: normal;
+    word-break: keep-all;
+    line-height: 1.35;
+  }
+
+  .meta-daily-report-page :is(.daily-creative-name, .daily-sales-product-cell) {
+    min-width: 120px;
+    max-width: 24ch;
+  }
+}
+
+@media screen and (max-width: 980px) {
+  .meta-daily-report-page .daily-product-title {
+    flex: none;
+  }
+
+  .meta-daily-report-page .daily-report-search {
+    flex: 1 1 160px;
+    grid-template-columns: auto minmax(0, 1fr);
+    min-width: 0;
+  }
+}
+
+@media print {
+  .meta-daily-report-page :is(.daily-product-table, .daily-sales-table) {
+    overflow-wrap: anywhere;
+  }
+
+  .meta-daily-report-page :is(.daily-creative-name, .daily-sales-product-cell) {
+    min-width: 0;
+  }
+}
+
 .daily-report-controls {
   display: flex;
   align-items: center;

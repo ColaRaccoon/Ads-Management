@@ -7,11 +7,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { META_ADS_COLUMNS } from "../../../apps/web/src/features/meta-ads/columns";
 import { DailyReportSummary } from "../../../apps/web/src/features/meta-daily-report/components/daily-report-summary";
+import { DailyReportToolbar } from "../../../apps/web/src/features/meta-daily-report/components/daily-report-toolbar";
 import { ProductReportBox } from "../../../apps/web/src/features/meta-daily-report/components/product-report-box";
 import { formatCpa, renderColumnValue } from "../../../apps/web/src/features/meta-daily-report/daily-report-value";
 import { aggregateProductRows, buildPreviousIndexes } from "../../../apps/web/src/features/meta-daily-report/report-model";
 import { META_DAILY_COLUMNS } from "../../../apps/web/src/lib/meta-daily-columns";
-import { normalizeMetaDailyReportSettings } from "../../../apps/web/src/lib/meta-daily-settings";
+import { migrateMetaDailyReportSettingsV1, normalizeMetaDailyReportSettings } from "../../../apps/web/src/lib/meta-daily-settings";
+import { META_CREATIVE_TREND_METRICS } from "../../../apps/web/src/lib/meta-video-display";
 import { sortMetaCreativeRows } from "../../../apps/web/src/lib/meta-ads-sort";
 import { buildMetaAdsXlsxInput } from "../../../apps/web/src/lib/meta-ads-xlsx";
 import { buildMetaDailyXlsxInput } from "../../../apps/web/src/lib/meta-daily-xlsx";
@@ -77,6 +79,27 @@ test("retired outbound CTR is absent from screens, exports and restored column p
     assert.match(text, /링크 CTR/);
     assert.match(text, /아웃바운드 클릭수/);
   }
+});
+
+test("the Meta daily report omits 3s playback from the picker, table and saved settings only", () => {
+  const saved = { visibleColumns: ["creative", "videoPlay3sRatePct", "videoPlay25RatePct"] };
+  assert.deepEqual(normalizeMetaDailyReportSettings(saved).visibleColumns, ["creative", "videoPlay25RatePct"]);
+  for (const settings of [migrateMetaDailyReportSettingsV1(saved),
+    normalizeMetaDailyReportSettings({ visibleColumns: ["videoPlay3sRatePct"] })]) {
+    assert.ok(settings.visibleColumns.length > 0);
+    assert.doesNotMatch(JSON.stringify(settings.visibleColumns), /videoPlay3sRatePct/);
+  }
+  const noop = () => {};
+  const picker = markup(<DailyReportToolbar query="" deliveryStatus="active" exportDisabled={false}
+    visibleColumns={report.visibleColumns} onDeliveryStatusChange={noop} onExportXlsx={noop}
+    onPrint={noop} onQueryChange={noop} onToggleColumn={noop} />);
+  const product = markup(<ProductReportBox columns={[...META_DAILY_COLUMNS]} group={group}
+    previousIndexes={buildPreviousIndexes([row])} reportDate={report.reportDate} salesIsError={false} salesIsLoading={false} />);
+  for (const html of [picker, product]) {
+    assert.doesNotMatch(html, /3초 재생률/);
+    for (const part of [25, 50, 75, 100]) assert.ok(html.includes(part + "% 재생률"));
+  }
+  assert.ok(META_CREATIVE_TREND_METRICS.some(column => column.key === "videoPlay3sRatePct"));
 });
 
 test("daily Excel excludes operational diagnostics without changing performance or layout", () => {

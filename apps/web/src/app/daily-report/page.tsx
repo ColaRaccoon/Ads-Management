@@ -61,11 +61,12 @@ export default function DailyReportPage() {
   };
 
   return (
-    <section className="page daily-report-page">
+    <section className="page daily-report-page meta-daily-report-page">
       <div className="page-title no-print">
         <div>
           <h1>Daily Report</h1>
           <p>보고 기준일: {reportDate}</p>
+          <p>전일 기준일: {previousDate}</p>
         </div>
         <DailyReportToolbar
           deliveryStatus={deliveryStatus}

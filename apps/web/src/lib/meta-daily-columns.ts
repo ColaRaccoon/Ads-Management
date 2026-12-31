@@ -1,5 +1,7 @@
 import { META_VIDEO_RATE_COLUMNS } from "./meta-video-display";
 
+const dailyVideoColumns = META_VIDEO_RATE_COLUMNS.filter(column => column.key !== "videoPlay3sRatePct");
+
 export const META_DAILY_COLUMNS = [
   { key: "creative", label: "소재" },
   { key: "status", label: "활성상태" },
@@ -12,7 +14,7 @@ export const META_DAILY_COLUMNS = [
   { key: "outboundClicks", label: "아웃바운드 클릭수" },
   { key: "cpm", label: "CPM" },
   { key: "reach", label: "도달" },
-  ...META_VIDEO_RATE_COLUMNS,
+  ...dailyVideoColumns,
   { key: "roas", label: "Meta ROAS" }
 ] as const;
 
@@ -20,5 +22,5 @@ export type MetaDailyColumnKey = (typeof META_DAILY_COLUMNS)[number]["key"];
 
 export const META_DAILY_NEW_VIDEO_COLUMN_KEYS = [
   "reach",
-  ...META_VIDEO_RATE_COLUMNS.map((column) => column.key)
+  ...dailyVideoColumns.map((column) => column.key)
 ] as const satisfies readonly MetaDailyColumnKey[];

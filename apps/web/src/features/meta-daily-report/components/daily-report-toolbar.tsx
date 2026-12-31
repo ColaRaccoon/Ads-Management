@@ -43,6 +43,14 @@ export function DailyReportToolbar({
           placeholder="제품명 또는 소재명"
         />
       </label>
+      <button className="button" type="button" onClick={onPrint}>
+        <Printer size={15} />
+        출력
+      </button>
+      <button className="button primary" type="button" disabled={exportDisabled} onClick={onExportXlsx}>
+        <Download size={15} />
+        XLSX
+      </button>
       <div className="daily-column-picker">
         <span>
           <Settings2 size={15} />
@@ -61,14 +69,6 @@ export function DailyReportToolbar({
           ))}
         </div>
       </div>
-      <button className="button" type="button" onClick={onPrint}>
-        <Printer size={15} />
-        출력
-      </button>
-      <button className="button primary" type="button" disabled={exportDisabled} onClick={onExportXlsx}>
-        <Download size={15} />
-        XLSX
-      </button>
     </div>
   );
 }

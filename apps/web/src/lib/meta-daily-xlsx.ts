@@ -245,8 +245,6 @@ function creativeColumnsFor(key: MetaDailyColumnKey): ExpandedCreativeColumn[] {
       return [metricColumn("CPM", 14, (row) => moneyCell(row.totals.cpmUsd, "Usd"))];
     case "reach":
       return [metricColumn("도달", 12, (row) => numberCell(row.totals.reach))];
-    case "videoPlay3sRatePct":
-      return [];
     case "videoPlay25RatePct":
     case "videoPlay50RatePct":
     case "videoPlay75RatePct":
