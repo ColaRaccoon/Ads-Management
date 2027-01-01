@@ -7,6 +7,7 @@ import { DataTable } from "@/components/data-table";
 import { formatKrw, formatNumber } from "@/lib/format";
 import { kst, type Order, type Scope, scopeParams, smartstoreKey, useRead, validDate } from "./model";
 import { Read, Search } from "./shared";
+import { DailyPurchase } from "./daily-purchase";
 
 type Profit = {
   date: string; totalProductRevenue: number; totalAdCost: number; estimatedNetProfit: number | null;
@@ -55,7 +56,9 @@ function Metrics({ entries }: { entries: Metric[] }) {
 export function Profits({ scope }: { scope: Scope }) {
   const query = useRead<Report>(scope.userId, "/profits?" + scopeParams(scope));
   const canRun = useCan("operations.run");
+  const canEdit = useCan("products.manage");
   return <>
+    {scope.flags.fakePurchase && <DailyPurchase scope={scope} writable={canEdit && scope.store.isActive} />}
     {scope.flags.recalculate === true && canRun && scope.store.isActive &&
       <Recalculate scope={scope} missingDates={query.data?.missingDates ?? []} />}
     <Read query={query}>{report => <ReportView report={report} scope={scope} />}</Read>

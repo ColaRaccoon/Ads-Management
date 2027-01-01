@@ -21,7 +21,7 @@ test("hosted ad imports require explicit opt-in without enabling the general wri
     SMARTSTORE_MAPPING_ENABLED: "true", SMARTSTORE_RECALCULATE_ENABLED: "true",
   };
   assert.deepEqual(smartstoreFlags(env), {
-    enabled: true, upload: true, sync: false, syncAll: false, mapping: false, recalculate: false,
+    enabled: true, upload: true, fakePurchase: false, sync: false, syncAll: false, mapping: false, recalculate: false,
   });
   for (const key of ["READ", "DATABASE_USER", "WRITE_ENABLED", "UPLOAD_ENABLED", "TABLET_DB_KEY", "TABLET_DB_VAULT"]) {
     assert.equal(smartstoreFlags({ ...env, ["SMARTSTORE_" + key]: undefined }).upload, false, key);

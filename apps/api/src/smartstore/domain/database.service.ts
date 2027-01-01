@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import {
   AdCampaignDailyCost,
   AdCampaignSignature,
+  AuditLog,
+  DailyFakePurchase,
   CanonicalSalesUnit,
   DatabaseShape,
   DEFAULT_DELIVERY_UNIT_COST,
@@ -30,6 +32,7 @@ import {
 } from "./ad-mapping-engine";
 import {
   createEmptyDatabase,
+  createId,
   getSignatureMappingStatus,
   migrateCanonicalSalesUnit,
   repairMojibakeText,
@@ -251,6 +254,21 @@ export type MappingEvidence = Pick<OrderItem, "storeId" | "orderSourceSignatureI
 export const hashPayload = (payload: unknown): string =>
   createHash("sha256").update(stableStringify(payload)).digest("hex");
 
+export async function dailyFakePurchase(client: PoolClient, storeId: string, date: string, lock = false) {
+  const { rows } = await client.query<{ id: string; payload: DailyFakePurchase }>(
+    `SELECT id, payload FROM public.daily_fake_purchases
+     WHERE payload->>'storeId'=$1 AND payload->>'date'=$2 LIMIT 2${lock ? " FOR UPDATE" : ""}`,
+    [storeId, date],
+  );
+  if (!rows.length) return null;
+  const row = rows[0].payload;
+  if (rows.length !== 1 || row.id !== rows[0].id || !Number.isSafeInteger(row.amount) || row.amount < 0 ||
+      typeof row.updatedAt !== "string" || !Number.isFinite(Date.parse(row.updatedAt))) {
+    throw new ConflictException({ code: "SMARTSTORE_PURCHASE_INVALID", message: "기존 가구매 내역을 확인해 주세요." });
+  }
+  return row;
+}
+
 // Mapping decisions depend only on these fields. Keep paymentDate in the key:
 // deactivation, applied costs and the list of affected profit days depend on it.
 const mappingFields = ["storeId", "orderSourceSignatureId", "canonicalSalesUnitId", "paymentDate",
@@ -270,8 +288,39 @@ export class DatabaseService implements OnApplicationShutdown {
     return this.withImportTransaction(this.adTransaction, run);
   }
 
-  // Orders and ads share a transaction lock because both replace daily profit rows.
-  private async withImportTransaction<T>(context: AsyncLocalStorage<PoolClient>, run: (client: PoolClient) => Promise<T>) {
+  // Daily deductions are stored separately from profit-v2. Never rewrite the base profit.
+  saveDailyFakePurchase(storeId: string, date: string, amount: number, version: string | null) {
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new BadRequestException();
+    return this.withImportTransaction(null, async client => {
+      // The PC writer also locks the store first, including on the first entry for a day.
+      const active = await client.query(
+        `SELECT id FROM public.stores WHERE id=$1 AND payload->>'platformType'='NAVER_SMARTSTORE'
+         AND payload->>'isActive'='true' FOR UPDATE`, [storeId]);
+      if (!active.rowCount) throw new NotFoundException();
+      const running = await client.query(
+        `SELECT 1 FROM public.operations WHERE payload->>'storeId'=$1 AND payload->>'status'='RUNNING'
+         AND (payload->>'leaseExpiresAt' IS NULL OR (payload->>'leaseExpiresAt')::timestamptz > now()) LIMIT 1`,
+        [storeId]);
+      if (running.rowCount) throw new ConflictException();
+      const previous = await dailyFakePurchase(client, storeId, date, true);
+      if ((previous?.updatedAt ?? null) !== version) throw new ConflictException();
+      const updatedAt = new Date(Math.max(Date.now(), previous ? Date.parse(previous.updatedAt) + 1 : 0)).toISOString();
+      const purchase: DailyFakePurchase = {
+        id: previous?.id ?? createId(), storeId, date, amount, createdAt: previous?.createdAt ?? updatedAt, updatedAt,
+      };
+      const audit: AuditLog = {
+        id: createId(), storeId, domain: "FAKE_PURCHASE", action: "UPSERT", targetId: storeId + "-" + date,
+        actorType: "SMARTSTORE_ADMIN", actorIdentifier: this.actorId, createdAt: updatedAt,
+        beforeJson: previous?.amount ?? null, afterJson: amount,
+      };
+      await this.upsertTableRows(client, { key: "dailyFakePurchases", tableName: "daily_fake_purchases" }, [purchase]);
+      await this.upsertTableRows(client, { key: "auditLogs", tableName: "audit_logs" }, [audit]);
+      return { storeId, date, amount, updatedAt };
+    });
+  }
+
+  // Serialize daily deductions with order and ad imports across web instances.
+  private async withImportTransaction<T>(context: AsyncLocalStorage<PoolClient> | null, run: (client: PoolClient) => Promise<T>) {
     if (this.tabletTransaction.getStore() || this.adTransaction.getStore()) throw new ConflictException();
     const client = await this.acquirePostgresClient();
     try {
@@ -281,7 +330,7 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query("SET LOCAL lock_timeout='3s'");
       const lock = await client.query("SELECT pg_try_advisory_xact_lock(7192341) AS acquired");
       if (!lock.rows[0].acquired) throw new ConflictException();
-      const result = await context.run(client, () => run(client));
+      const result = await (context ? context.run(client, () => run(client)) : run(client));
       if ((await client.query("COMMIT")).command !== "COMMIT") throw new ConflictException();
       return result;
     } catch (error) {

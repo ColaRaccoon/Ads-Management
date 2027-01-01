@@ -5,6 +5,7 @@ import {
   Header,
   HttpCode,
   Inject,
+  NotFoundException,
   Param,
   Post,
   Query,
@@ -12,7 +13,8 @@ import {
   applyDecorators,
 } from "@nestjs/common";
 import { SmartstoreSync } from "./sync.service";
-import { mutate } from "./runtime";
+import { mutate, safeFailure } from "./runtime";
+import { DatabaseService, dailyFakePurchase } from "./domain/database.service";
 import { CurrentUser } from "../auth/route-decorators";
 import type { AuthenticatedUser } from "../auth/auth.types";
 import { SmartstoreReader } from "./connection";
@@ -30,7 +32,7 @@ import {
 } from "./query";
 import { getProfits, getProfitDetail } from "./read-profits";
 import { RequirePermissions } from "../auth/route-decorators";
-import { SmartstoreAdminGuard, smartstoreFlags } from "./access";
+import { SmartstoreAdminGuard, smartstoreFlags, patimaImportUrl, unavailable, verifyPatimaWriter } from "./access";
 import { tabletCheckEnabled } from "./tablet-device";
 
 function Read(path: string) {
@@ -129,6 +131,43 @@ export class SmartstoreController {
   @Read("uploads")
   uploadList(@Query() query: Input) {
     return this.reader.read((client) => uploads(client, query));
+  }
+
+  @Read("fake-purchases")
+  fakePurchase(@Query() query: Input) {
+    if (!smartstoreFlags().fakePurchase) throw new NotFoundException();
+    input(query, ["storeId", "date"]);
+    const date = day(query.date);
+    return this.reader.read(async client => {
+      const storeId = await store(client, query.storeId);
+      const row = await dailyFakePurchase(client, storeId, date);
+      return { storeId, date, amount: row?.amount ?? 0, updatedAt: row?.updatedAt ?? null };
+    });
+  }
+
+  @Post("fake-purchases")
+  @HttpCode(200)
+  @RequirePermissions("products.manage")
+  async saveFakePurchase(@CurrentUser() user: AuthenticatedUser, @Body() body: Input) {
+    if (!smartstoreFlags().fakePurchase) throw new NotFoundException();
+    input(body, ["storeId", "date", "amount", "version"]);
+    const storeId = identifier(body.storeId);
+    const date = day(body.date);
+    const { amount, version } = body;
+    if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0 || amount > 999_999_999_999)
+      invalid("가구매 금액은 0원 이상 999,999,999,999원 이하의 정수로 입력해 주세요.");
+    if (version !== null && (typeof version !== "string" || version.length > 50 || !Number.isFinite(Date.parse(version))))
+      invalid("기존 가구매 금액을 다시 조회해 주세요.");
+    const db = new DatabaseService(patimaImportUrl(), async client => {
+      if (!smartstoreFlags().fakePurchase || !await verifyPatimaWriter(client, "daily_fake_purchases")) unavailable();
+    }, user.id);
+    try {
+      return await db.saveDailyFakePurchase(storeId, date, amount, version);
+    } catch (error) {
+      throw safeFailure(error);
+    } finally {
+      await db.onApplicationShutdown();
+    }
   }
 
   @Post("profits/recalculate")

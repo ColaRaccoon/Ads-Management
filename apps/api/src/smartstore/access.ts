@@ -16,10 +16,14 @@ import { resolve } from "node:path";
 import { validateSupabaseDatabaseTarget } from "../common/supabase-database-target";
 
 // The hosted app keeps its normal reader and the general writer disabled.
-export function hostedUploadEnabled(env = process.env) {
-  return env.SMARTSTORE_READ === "true" && env.SMARTSTORE_UPLOAD_ENABLED === "true" &&
+function hostedWriterConfigured(env: NodeJS.ProcessEnv) {
+  return env.SMARTSTORE_READ === "true" &&
     env.SMARTSTORE_DATABASE_USER === "smartstore_reader" && env.SMARTSTORE_WRITE_ENABLED === "false" &&
     !!env.SMARTSTORE_TABLET_DB_VAULT?.trim() && !!env.SMARTSTORE_TABLET_DB_KEY?.trim();
+}
+
+export function hostedUploadEnabled(env = process.env) {
+  return hostedWriterConfigured(env) && env.SMARTSTORE_UPLOAD_ENABLED === "true";
 }
 
 export function smartstoreFlags(env = process.env) {
@@ -34,6 +38,7 @@ export function smartstoreFlags(env = process.env) {
     sync,
     syncAll: sync && env.SMARTSTORE_SYNC_ALL_ENABLED === "true",
     mapping: write && env.SMARTSTORE_MAPPING_ENABLED === "true",
+    fakePurchase: hostedWriterConfigured(env) && env.SMARTSTORE_FAKE_PURCHASE_ENABLED === "true",
     upload: hostedUploadEnabled(env) || (write && env.SMARTSTORE_UPLOAD_ENABLED === "true"),
     recalculate: write && env.SMARTSTORE_RECALCULATE_ENABLED === "true",
   };
@@ -69,7 +74,7 @@ export function smartstoreUrl(env = process.env) {
   }
 }
 
-// Only confirmed tablet orders and administrator ad imports use this identity.
+// Only confirmed tablet orders, administrator ad imports and daily deductions use this identity.
 const patimaWriter = "patima_app";
 export function patimaImportUrl() {
   const url = new URL(smartstoreUrl());
@@ -92,7 +97,7 @@ export function patimaImportUrl() {
   } catch { return unavailable(); }
 }
 
-export async function verifyPatimaWriter(client: PoolClient, table: "ad_excel_uploads" | "order_items") {
+export async function verifyPatimaWriter(client: PoolClient, table: "ad_excel_uploads" | "order_items" | "daily_fake_purchases") {
   const check = await client.query(
     "SELECT current_user=$1 AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb " +
     "AND EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename=$2 AND tableowner=current_user) AS ok " +
