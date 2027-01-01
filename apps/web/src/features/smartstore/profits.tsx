@@ -8,36 +8,14 @@ import { formatKrw, formatNumber } from "@/lib/format";
 import { kst, type Order, type Scope, scopeParams, smartstoreKey, useRead, validDate } from "./model";
 import { Read, Search } from "./shared";
 import { DailyPurchase } from "./daily-purchase";
+import { totalProfit, type Summary, type Row, type Report } from "./profit-report";
+import { downloadProfitReport } from "./profit-xlsx";
 
-type Profit = {
-  date: string; totalProductRevenue: number; totalAdCost: number; estimatedNetProfit: number | null;
-  profitStatus: "COMPLETE" | "INCOMPLETE_COST";
-};
-type Summary = Profit & {
-  totalVatAdjustedRevenue: number; roughProfit: number; estimatedDeliveryBaseCost: number; customerPaidDeliveryFee: number;
-  totalVatAmount: number; deliveryMargin: number; fakePurchaseAmount: number; excludedIntentionalUnmappedAdCost: number;
-};
-type Row = Profit & {
-  canonicalSalesUnitId: string; displayName: string; totalQuantity: number; totalUnitCost: number;
-  totalFeeCost: number; totalOtherCost: number; vatAmount: number; childRows?: Row[];
-  isStoreLevel?: boolean; isGroup?: boolean;
-};
-type Report = {
-  summaries: Summary[]; items: Row[]; missingDates: string[]; latestAt: string | null;
-  unmapped: { orderCount: number; orderAmount: number; adCount: number; adAmount: number };
-};
 type Detail = {
   orders: Order[]; ads: { id: string; campaignName: string; totalCost: number }[];
   fees: { paymentCommission: number; knowledgeShoppingSellingInterlockCommission: number;
     saleCommission: number; channelCommission: number; fallbackAmount: number };
 };
-
-export function totalProfit(summaries: Summary[], missingDates: string[]) {
-  if (missingDates.length || !summaries.length || summaries.some(day => day.profitStatus !== "COMPLETE" ||
-    day.estimatedNetProfit == null || !Number.isFinite(day.fakePurchaseAmount))) return null;
-  // Native store summaries already include ads, fees, VAT and delivery. Deduct fake purchases once.
-  return summaries.reduce((sum, day) => sum + (day.estimatedNetProfit! - day.fakePurchaseAmount), 0);
-}
 
 function pct(net: number | null, revenue: number) {
   return net == null || revenue <= 0 ? "—" : formatNumber(net / revenue * 100, 1) + "%";
@@ -57,11 +35,15 @@ export function Profits({ scope }: { scope: Scope }) {
   const query = useRead<Report>(scope.userId, "/profits?" + scopeParams(scope));
   const canRun = useCan("operations.run");
   const canEdit = useCan("products.manage");
+  const canExport = useCan("reports.generate");
+  const [savingPurchase, setSavingPurchase] = useState(false);
   return <>
-    {scope.flags.fakePurchase && <DailyPurchase scope={scope} writable={canEdit && scope.store.isActive} />}
+    {scope.flags.fakePurchase && <DailyPurchase scope={scope} writable={canEdit && scope.store.isActive}
+      pending={savingPurchase} setPending={setSavingPurchase} />}
     {scope.flags.recalculate === true && canRun && scope.store.isActive &&
       <Recalculate scope={scope} missingDates={query.data?.missingDates ?? []} />}
-    <Read query={query}>{report => <ReportView report={report} scope={scope} />}</Read>
+    <Read query={query}>{report => <ReportView report={report} scope={scope}
+      canExport={canExport} refreshing={savingPurchase || query.isFetching} />}</Read>
   </>;
 }
 
@@ -111,8 +93,20 @@ function Recalculate({ scope, missingDates }: { scope: Scope; missingDates: stri
   </article>;
 }
 
-export function ReportView({ report, scope }: { report: Report; scope: Scope }) {
+export function ReportView({ report, scope, canExport, refreshing }: {
+  report: Report; scope: Scope; canExport: boolean; refreshing: boolean;
+}) {
   const { summaries, missingDates, items, unmapped } = report;
+  const [exportError, setExportError] = useState(false);
+  function exportExcel() {
+    if (!canExport || refreshing || !summaries.length) return;
+    setExportError(false);
+    try {
+      downloadProfitReport(scope.store.name, scope.dateTo, report);
+    } catch {
+      setExportError(true);
+    }
+  }
   const [selected, select] = useState("");
   const [search, setSearch] = useState("");
   const rows = items.filter(row => row.displayName.toLowerCase().includes(search.toLowerCase()) ||
@@ -134,7 +128,11 @@ export function ReportView({ report, scope }: { report: Report; scope: Scope }) 
     {summaries.length > 0 && <article className="panel ss-total">
       <div className="ss-heading"><h2>{missingDates.length ? "집계된 날짜의 부분 합계" : "기간 합계"}</h2>
         <span>최근 계산 {kst(report.latestAt)} (한국)</span>
+        {canExport && <button type="button" className="button primary" disabled={refreshing} onClick={exportExcel}>
+          {missingDates.length ? "부분 집계 엑셀 다운로드" : "엑셀 다운로드"}
+        </button>}
       </div>
+      {exportError && <p role="alert" className="ss-warning">엑셀 파일을 만들지 못했습니다. 조회 기간을 줄여 다시 시도해 주세요.</p>}
       <Metrics entries={[["추정 순익", net], ["순이익률", pct(net, revenue)], ["상품 매출", revenue],
         ["광고비", sum("totalAdCost")], ["부가세", sum("totalVatAmount")],
         ["배송 마진", sum("deliveryMargin")], ["가구매 차감액", sum("fakePurchaseAmount")]]} />
@@ -146,7 +144,8 @@ export function ReportView({ report, scope }: { report: Report; scope: Scope }) 
           ["추정 배송 원가", finalDay.estimatedDeliveryBaseCost], ["배송 마진", finalDay.deliveryMargin],
           ["가구매 차감액", finalDay.fakePurchaseAmount]]} />
       </details>}
-      <p className="muted">추정 순익에는 배송 마진과 가구매 차감액이 반영됩니다. 순이익률은 상품 매출 기준입니다.</p>
+      <p className="muted">추정 순익에는 배송 마진과 가구매 차감액이 반영됩니다. 순이익률은 상품 매출 기준입니다.
+        {canExport && " 엑셀에는 검색어와 관계없이 조회 기간의 저장된 전체 판매단위가 포함됩니다."}</p>
     </article>}
     {(unmapped.orderCount || unmapped.adCount || sum("excludedIntentionalUnmappedAdCost")) ?
       <div className="ss-notice ss-warning" role="status">

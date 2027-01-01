@@ -10,10 +10,11 @@ import { Read } from "./shared";
 type Purchase = { storeId: string; date: string; amount: number; updatedAt: string | null };
 const path = "/fake-purchases";
 
-export function DailyPurchase({ scope, writable }: { scope: Scope; writable: boolean }) {
+export function DailyPurchase({ scope, writable, pending, setPending }: {
+  scope: Scope; writable: boolean; pending: boolean; setPending: (value: boolean) => void;
+}) {
   const client = useQueryClient();
   const [date, setDate] = useState(scope.dateTo);
-  const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; message: string }>();
   const lock = useRef(false);
   const storeId = scope.store.id;
