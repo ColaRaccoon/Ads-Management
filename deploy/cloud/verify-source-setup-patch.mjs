@@ -142,7 +142,9 @@ if (profile === 'reporting') {
     'runtime-prisma.js', 'runtime-prisma.test.js',
     'types.js', 'unified-performance.module.js'
   ]) expected.add(`unified-performance/${name}`);
-  // Explicitly enumerate the optional Smart Store module. No legacy exceptions.
+  // Smart Store ad reports opt in to recognition of an unused XLSB content type.
+  expected.add('file-security/upload-preflight.js');
+  // Explicitly enumerate the optional Smart Store module.
   for (const name of [
     'access.js',
     'connection.js',

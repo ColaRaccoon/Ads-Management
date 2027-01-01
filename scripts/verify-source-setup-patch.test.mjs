@@ -17,7 +17,7 @@ const existing = ['cafe24-manual-preparation', 'cafe24-oauth.service', 'cafe24-t
   .concat(['storefront/storefront-read.service.js', 'exchange-rates/exchange-rate-provider.js', 'auth/machine-sync.guard.js']);
 const reporting = ['daily-sync/meta-connection-verifier.service.js','daily-sync/scheduled-recovery.js','daily-sync/scheduled-recovery.service.js','storefront/collection-failures.js','storefront/storefront-control.service.js','common/source-read-policy.js','common/api-exception.filter.js','common/prisma.service.js','daily-sync/provider-credential-store.js', 'daily-sync/provider-oauth.service.js', 'daily-sync/stored-provider-auth.js',
   'daily-sync/connection-auth.service.js', 'daily-sync/canonical-api-writer.service.js', 'daily-sync/meta-mcp-ads.client.js',
-  'daily-sync/cafe24-manual-worker.service.js',
+  'daily-sync/cafe24-manual-worker.service.js', 'file-security/upload-preflight.js',
   'auth/http-security.guard.js', 'auth/authenticated-mutation-rate.guard.js',
   'daily-sync/cafe24-orders.client.js',
   'daily-sync/cafe24-scheduled-chunk.js', 'daily-sync/meta-day-preload.js', 'daily-sync/meta-day-batch.js',

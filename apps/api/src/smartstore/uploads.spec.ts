@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BadRequestException } from "@nestjs/common";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
+import { inspectXlsxBuffer } from "../file-security/upload-preflight";
 import { hostedUploadEnabled, smartstoreFlags } from "./access";
 import { createSmartstoreDomain } from "./domain";
 import { AD_UPLOAD_REQUIRED_HEADERS } from "./domain/ads.service";
@@ -49,6 +51,37 @@ async function report(name: string, id: string, weekday = "토요일") {
   return { buffer, size: buffer.length, originalname: Buffer.from(name).toString("latin1") } as Express.Multer.File;
 }
 
+async function tabletReport(file: Express.Multer.File, change?: (zip: JSZip) => void) {
+  const zip = await JSZip.loadAsync(file.buffer);
+  const manifest = "[Content_Types].xml";
+  const xml = await zip.file(manifest)!.async("string");
+  const binaryDefault = '<Default Extension="bin" ContentType="application/vnd.ms-excel.sheet.binary.macroEnabled.main"/>';
+  zip.file(manifest, xml.replace("</Types>", binaryDefault + "</Types>"));
+  change?.(zip);
+  const buffer = await zip.generateAsync({ type: "nodebuffer" });
+  return { ...file, size: buffer.length, buffer };
+}
+
+test("only Smart Store accepts the unused XLSB default in an XML-only workbook", async () => {
+  const base = await report("261231_파티마.xlsx", "id", "목요일");
+  const tablet = await tabletReport(base);
+  await assert.rejects(inspectXlsxBuffer(tablet.buffer), /Macro-enabled/);
+  const inspect = (buffer: Buffer) => inspectXlsxBuffer(buffer, undefined, "smartstore-ads");
+  assert.equal((await inspect(tablet.buffer)).rowCount, 3);
+  for (const path of ["xl/vbaProject.bin", "xl/workbook.BIN", "xl/macrosheets/sheet.xml"]) {
+    const file = await tabletReport(base, zip => zip.file(path, "test"));
+    await assert.rejects(inspect(file.buffer), /Macro-enabled/);
+  }
+  const zip = await JSZip.loadAsync(tablet.buffer);
+  const manifest = "[Content_Types].xml";
+  const xml = await zip.file(manifest)!.async("string");
+  zip.file(manifest, xml.replace("openxmlformats-officedocument.spreadsheetml.sheet.main", "ms-excel.sheet.macroEnabled.main"));
+  await assert.rejects(inspect(await zip.generateAsync({ type: "nodebuffer" })), /Macro-enabled/);
+  zip.file(manifest, xml);
+  zip.file("xl/_rels/workbook.xml.rels", '<Relationships><Relationship TargetMode="External"/></Relationships>');
+  await assert.rejects(inspect(await zip.generateAsync({ type: "nodebuffer" })), /External XLSX/);
+});
+
 test("mixed XLSX files are validated before any write and summarized once per store", async t => {
   const domain = createSmartstoreDomain({
     actorId: "admin", connectionString: "postgresql://test@localhost/test",
@@ -64,8 +97,13 @@ test("mixed XLSX files are validated before any write and summarized once per st
     ({ build }: { build: (draft: typeof db) => { result: unknown } }) => build(structuredClone(db)).result);
   const refresh = t.mock.method(domain.summaries, "recalculateStoreDateList", async () => ({}));
   const first = await report("261031_인피니티.xlsx", "same");
-  const main = await report("261031_파티마메인.xlsx", "same");
+  const main = await tabletReport(await report("261031_파티마메인.xlsx", "same"));
   const sub = await report("261031_파티마서브.xlsx", "sub");
+  const macro = await tabletReport(sub, zip => zip.file("xl/vbaProject.bin", "test"));
+  await assert.rejects(domain.ads.uploadBatch([main, macro]), (error: unknown) => {
+    assert.match(safeFailure(error, "upload").message, /261031_파티마서브.xlsx.*매크로/);
+    return true;
+  });
   const otherDate = await report("261030_인피니티.xlsx", "same", "금요일");
   await assert.rejects(domain.ads.uploadBatch([first, await report("261031_파티마.xlsx", "other", "금요일")]),
     (error: unknown) => {

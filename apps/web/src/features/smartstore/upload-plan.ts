@@ -18,6 +18,9 @@ export function uploadIssue(files: Source[], manualDate?: string) {
     const name = file.name.normalize("NFC").toLowerCase();
     if (!name.endsWith(".xlsx") || file.size < 1 || file.size > 10 * 1024 * 1024) return "비어 있지 않은 10MiB 이하 XLSX 파일만 선택해 주세요.";
     if (names.has(name)) return "동일한 파일명이 있습니다. 중복을 제거해 주세요.";
+    if (manualDate === undefined && /^\d{4}-\d{2}-\d{2}_판매성과\.xlsx$/.test(name)) {
+      return name + "은 판매성과 보고서입니다. 해당 파일을 취소하고 네이버 광고 보고서만 업로드해 주세요.";
+    }
     if (manualDate === undefined && !autoTarget(file)) return "자동 분류할 수 없는 파일의 이름과 날짜를 확인해 주세요.";
     names.add(name);
   }

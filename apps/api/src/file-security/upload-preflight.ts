@@ -254,7 +254,8 @@ export function inspectTextBuffer(
 
 export async function inspectXlsxBuffer(
   buffer: Buffer,
-  limits: UploadStructureLimits = DEFAULT_UPLOAD_STRUCTURE_LIMITS
+  limits: UploadStructureLimits = DEFAULT_UPLOAD_STRUCTURE_LIMITS,
+  source?: "smartstore-ads"
 ): Promise<XlsxUploadInspection> {
   assertXlsxMagic(buffer);
   const rawCentralDirectory = inspectRawCentralDirectory(buffer, limits.maxXlsxEntries);
@@ -316,7 +317,8 @@ export async function inspectXlsxBuffer(
     if (/\.rels$/i.test(entry.name) && /\bTargetMode\s*=\s*["']External["']/i.test(xml)) {
       throw uploadException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UPLOAD_XLSX_EXTERNAL_LINK_NOT_ALLOWED", "External XLSX links are not allowed.");
     }
-    if (entry.name === "[Content_Types].xml" && /macroEnabled|vbaProject/i.test(xml)) {
+    if ((entry.name === "[Content_Types].xml" && hasMacroContentType(xml, entries, source)) ||
+        (source === "smartstore-ads" && /\.rels$/i.test(entry.name) && /vbaProject|(?:intl)?macrosheet/i.test(xml))) {
       throw uploadException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UPLOAD_XLSX_MACRO_NOT_ALLOWED", "Macro-enabled XLSX files are not allowed.");
     }
     assertXmlTextLengths(xml, limits.maxXlsxCellCharacters);
@@ -677,6 +679,16 @@ function assertRequiredXlsxEntries(names: Set<string>) {
   if (required.some((name) => !names.has(name))) {
     throw uploadException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UPLOAD_XLSX_REQUIRED_ENTRY_MISSING", "A required XLSX entry is missing.");
   }
+}
+
+function hasMacroContentType(xml: string, entries: JSZip.JSZipObject[], source?: "smartstore-ads") {
+  // Some tablet exports declare the XLSB default even in an XML-only XLSX.
+  // Ignore just that unused declaration, never a workbook override or a binary part.
+  if (source === "smartstore-ads" && entries.every(entry => entry.dir || /\.(xml|rels)$/i.test(entry.name)) &&
+      /<Override\s+PartName="\/xl\/workbook\.xml"\s+ContentType="application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet\.main\+xml"\s*\/>/.test(xml)) {
+    xml = xml.replace(/<Default\s+Extension="bin"\s+ContentType="application\/vnd\.ms-excel\.sheet\.binary\.macroEnabled\.main"\s*\/>/, "");
+  }
+  return /macroEnabled|vbaProject/i.test(xml);
 }
 
 function assertNoMacroOrExternalEntries(names: Set<string>) {

@@ -24,6 +24,7 @@ test("automatic upload sends one mixed batch with no store or date override", ()
 test("invalid automatic inputs block the batch, while manual uploads can specify another filename", () => {
   const valid = file("240229_파티마.xlsx");
   assert.equal(uploadIssue([valid]), "");
+  assert.match(uploadIssue([valid, file("2026-12-31_판매성과.xlsx")]), /판매성과.*취소/);
   for (const name of ["260229_파티마.xlsx", "261201_기타.xlsx", "240229_파티마.XLSX", "261201_파티마.xls"]) {
     assert.ok(uploadIssue([valid, file(name)]));
   }

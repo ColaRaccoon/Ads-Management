@@ -43,6 +43,11 @@ export function safeFailure(error: unknown, action?: Action) {
     const prefix = typeof name === "string" && parseAdUploadFileName(name) ? name.normalize("NFC") + " · " : "";
     const messages = new Map([
       ["AD_UPLOAD_INVALID_FILENAME", "파일명의 날짜와 스토어를 확인해 주세요."],
+      ["STORE_INACTIVE", "비활성 스토어가 있습니다. 스토어의 활성 상태를 확인해 주세요."],
+      ["STORE_WRITE_BUSY", "스토어에서 진행 중인 작업이 끝난 뒤 다시 시도해 주세요."],
+      ["AD_UPLOAD_INVALID_WORKBOOK", "엑셀 파일을 읽을 수 없습니다. 네이버 광고 보고서를 XLSX로 다시 내려받아 주세요."],
+      ["UPLOAD_XLSX_MACRO_NOT_ALLOWED", "매크로가 포함된 형식은 지원하지 않습니다. 매크로 없는 XLSX 보고서를 선택해 주세요."],
+      ["UPLOAD_XLSX_EXTERNAL_LINK_NOT_ALLOWED", "외부 연결이 포함된 엑셀 파일은 업로드할 수 없습니다."],
       ["AD_UPLOAD_STORE_AMBIGUOUS_OR_MISSING", "파일명과 일치하는 스토어를 하나로 확인할 수 없습니다."],
       ["AD_UPLOAD_WEEKDAY_VALIDATION_FAILED", "보고서의 요일이 없거나 파일명 날짜와 일치하지 않습니다."],
       ["EXCEL_REQUIRED_COLUMNS_MISSING", "네이버 광고 보고서의 필수 열을 확인해 주세요."],

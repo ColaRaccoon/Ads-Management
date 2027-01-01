@@ -289,7 +289,7 @@ export class AdsService {
 
     const rows: string[][] = [];
     try {
-      const inspection = await inspectXlsxBuffer(buffer, limits);
+      const inspection = await inspectXlsxBuffer(buffer, limits, "smartstore-ads");
       budget.chargeWorkbook(inspection);
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(new Uint8Array(buffer).buffer);
@@ -315,11 +315,17 @@ export class AdsService {
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
       const details = error instanceof HttpException ? error.getResponse() : undefined;
-      if (details && typeof details === "object" && "code" in details &&
-          /^UPLOAD_XLSX_(ROW_LIMIT|EXPANDED_SIZE|ENTRY_SIZE)_EXCEEDED$/.test(String(details.code))) {
+      const code = details && typeof details === "object" && "code" in details ? details.code : undefined;
+      if (/^UPLOAD_XLSX_(ROW_LIMIT|EXPANDED_SIZE|ENTRY_SIZE)_EXCEEDED$/.test(String(code))) {
         throw new AdUploadLimitException("workbook");
       }
-      throw new BadRequestException("엑셀 구조, 크기 또는 파일 형식을 확인하세요.");
+      const reason = code === "UPLOAD_XLSX_MACRO_NOT_ALLOWED" || code === "UPLOAD_XLSX_EXTERNAL_LINK_NOT_ALLOWED"
+        ? code : "AD_UPLOAD_INVALID_WORKBOOK";
+      throw new BadRequestException({
+        message: "엑셀 구조, 크기 또는 파일 형식을 확인하세요.",
+        fileName: originalFileName,
+        errors: [{ field: "file", reason }],
+      });
     }
     const header = Array.from(rows[0] ?? [], (value) => this.normalizeHeaderCell(value));
     for (const requiredHeader of AD_UPLOAD_REQUIRED_HEADERS) {
